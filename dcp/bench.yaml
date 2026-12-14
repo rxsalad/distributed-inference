@@ -1,0 +1,37 @@
+# bench 客户端 Pod：跑在 CPU 节点（不与 server 抢 GPU/CPU），经 Service http://server:8000 压测，
+# 流量走集群网络直达，不经 port-forward。与 server 同镜像（内置 vllm bench CLI）。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bench
+  labels:
+    app: bench
+spec:
+  restartPolicy: Always
+  # 不需要 nodeSelector：GPU 节点有 nvidia.com/gpu:NoSchedule taint，
+  # 本 pod 无 toleration 自然落在 CPU 节点
+  containers:
+    - name: bench
+      image: vllm/vllm-openai:v0.35.0
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/bash", "-lc"]
+      args:
+        - |
+          set -ex
+          exec sleep infinity
+      volumeMounts:
+        - name: bench-results
+          mountPath: /root/bench
+      resources:
+        requests:
+          cpu: "2"
+          memory: 6Gi
+        limits:
+          cpu: "3"
+          memory: 8Gi
+  volumes:
+    - name: bench-results
+      hostPath:
+        path: /root/bench
+        type: DirectoryOrCreate

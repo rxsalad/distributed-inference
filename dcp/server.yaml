@@ -1,0 +1,102 @@
+# DCP 实验基座 Pod：单 StatefulSet 占满 B300×8，sleep infinity 作交互基座，
+# A/B（baseline / DCP）两组 vllm serve 在 pod 内迭代运行。
+# 配套 Service 供 bench pod（CPU 节点）压测，流量走集群网络直达，不经 port-forward。
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  labels:
+    app: server
+spec:
+  selector:
+    app: server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: server
+  template:
+    metadata:
+      labels:
+        app: server
+
+    spec:
+      restartPolicy: Always
+
+      nodeSelector:
+        doks.digitalocean.com/gpu-brand: nvidia
+
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+
+      volumes:
+        - name: temp-hf-cache
+          hostPath:
+            path: /root/.cache/huggingface
+            type: DirectoryOrCreate
+
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Gi
+
+      containers:
+
+        - name: server
+          # 选型：稳定版 v0.35.0（2026-12-09 发布，含 DCP/a2a 后端；DEP 实验同系列稳定版验证过 B300×8）
+          # 版本 tag 固定，保证 baseline 与 DCP 两组对比跑同一镜像；nightly 浮动 tag 不可复现
+          image: vllm/vllm-openai:v0.35.0
+          # 如遇 B300 kernel 问题可换 nightly（注意浮动）：
+          #image: vllm/vllm-openai:cu135-nightly
+
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+
+          command: ["/bin/bash", "-lc"]
+          args:
+            - |
+              set -ex
+              exec sleep infinity
+
+          env:
+            # Q3 观测：NCCL INFO 日志打印通信 channel 的 transport 选择（NVLink/P2P/NET），
+            # 是"LSE 归并走 NVLink"的现成物理证据
+            - name: NCCL_DEBUG
+              value: "INFO"
+
+          securityContext:
+            capabilities:
+              add:
+              - IPC_LOCK
+
+          volumeMounts:
+            - name: temp-hf-cache
+              mountPath: /root/.cache/huggingface
+
+            - name: dshm
+              mountPath: /dev/shm
+
+          resources:
+            limits:
+              nvidia.com/gpu: "8"
+              memory: 1800Gi
+              cpu: "200"
+
+            requests:
+              nvidia.com/gpu: "8"
+              memory: 1800Gi
+              cpu: "200"
