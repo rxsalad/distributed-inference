@@ -81,10 +81,14 @@
 
 ## 3. 技术路线（产业视角）
 
-CP 要解决的问题分两类（对应第 2 节的两个瓶颈），产业路线也相应分两组——**两组之间不是平行竞争，而是服务不同的需求**：
+第 2 节把长上下文的两个瓶颈分到了两个资源上：prefill 卡算力（attention O(T²) 的计算量），decode 卡显存（KV cache O(T) 的存储）。CP 的产业路线也分两组，**不是平行竞争，而是各对一个瓶颈、数据流方向相反**——第一组让数据向计算流动（K/V 流到 Q 处），第二组让计算向数据靠拢（只回传摘要）：
 
-- **算力切分组**（prefill/训练）：瓶颈是 attention O(T²) 的计算量，要把"每卡要算的行数"摊薄。query 分块，K/V 以不同方式"流"到计算处。→ 路线一、二、三
-- **显存切分组**（decode）：瓶颈不是算力（每步只算 1 行）而是 KV cache O(T) 的存储。KV 分片驻留，只汇总计算结果。→ 路线四
+- **算力切分组**（prefill/训练）：瓶颈是计算量，要把"每卡要算的行数"摊薄。query 分块，K/V 以不同方式"流"到计算处。→ 路线一、二、三（**三选一**，差别只在 K/V 怎么流）
+- **显存切分组**（decode）：瓶颈不是算力（每步只算 1 行）而是 KV cache 的存储。KV 分片驻留，只汇总计算结果。→ 路线四（这组**没有竞争者**）
+
+一个容易混淆的边界：TP 也切 prefill 算力，但它切的是 head 维、第一目的是切权重放得下模型，属于 1.1 的"切模型"类；本谱系四条路线说的都是**token 维**的切法。
+
+阅读顺序：3.1 是全部路线共享的前提；3.2~3.4 依次讲第一组的三条（环形传递 / all-to-all 转置 / 一次 all-gather）；3.5 讲第二组；3.6 汇总对比。
 
 ### 3.1 一个前提：KQV 没有跨块计算依赖
 
@@ -96,16 +100,26 @@ CP 要解决的问题分两类（对应第 2 节的两个瓶颈），产业路�
 
 ### 3.2 路线一：Ring Attention（K/V 环形传递 + 在线 softmax）｜算力切分
 
-每卡持有自己的 query chunk 和一段 K/V；K/V 块沿环形拓扑逐跳传递，每收到一块就算一次部分 attention，**通信与计算重叠**（原论文在 TPU/JAX 上用异步集合通信实现；GPU 移植版如 flash-attn ring 用不同 CUDA stream 达成同一效果），转完一圈每卡见过全部 K/V：
+**机制一句话：序列切成 N 份，每卡持 1 份 Q 和 1 份 K/V 驻留；K/V 沿环形拓扑逐跳单向传递，转完一圈，每卡就完成了自己那份 query 对全部 K/V 的 attention。**以 4 卡、每 chunk 4 个 token 为例（一拍 = 传一个 K/V 块的时间）：
 
 ```
-GPU0: Q=[t0..t3]     K/V 块沿 ring 逐跳传一圈
-GPU1: Q=[t4..t7]  →  每卡边收边算 partial attention
-GPU2: Q=[t8..t11]    通信/计算重叠（不同 CUDA stream）
-GPU3: Q=[t12..t15]
+起步     各卡持自己的 Q 和 K/V：GPU0: Q₀=[t0..t3], K₀/V₀    GPU1: Q₁, K₁/V₁  ...
+第 1 拍  用【自己的】K/V 算第一块 partial attention
+          同时把自己的 K/V 发给环上的下一跳
+第 2 拍  收到【邻卡的】K/V → 并入 running state，算完即弃
+          同时继续把它转发给下一跳
+第 3~N 拍 同上
+一圈结束 每卡见过全部 K/V → 本地归一 → 自己 chunk 的输出即是终值
 ```
 
-每卡用在线 softmax 维护 running state（$m/l/O$），逐块推进、算完即弃——最终结果与全局 softmax 严格相等（LSE 结合律，详见姐妹篇）。可扩展到 1M+ token（PyTorch TorchTitan / `context_parallel()` API）。
+每卡用在线 softmax 维护 running state（$m/l/O$），逐块推进、算完即弃——**顺序无关**（LSE 结合律，详见姐妹篇），与全局 softmax 严格相等。通信与计算必须重叠（原论文在 TPU/JAX 上用异步集合通信实现；GPU 移植版如 flash-attn ring 用不同 CUDA stream 达成同一效果）。可扩展到 1M+ token（PyTorch TorchTitan / `context_parallel()` API）。
+
+**输出归属（核心结论）：每卡算出且只算出自己 chunk 那些行的最终输出。**
+
+- **几何——切序列就是切行**："行"指 score 矩阵的行：第 $i$ 行 = token $t_i$ 作为 query 对所有 key 的打分，softmax 按行独立归一。GPU0 拿 chunk $[t_0..t_3]$，即负责矩阵的前 4 行；行切每卡算"全部列 × 自己的行块"——一条完整条带，能独立算完（列切的形态见 3.5）。
+- **归并——在卡内的时间轴上**：running state 逐块并入，一圈转完、本地 $O/l$ 归一即是终值，**没有最后一步跨卡汇总**。"全局性"体现在时间维度（先后见过全部 K/V），不在空间维度。
+
+**三重角色：算自己的 Q、消费路过的 K/V、中继转发。**自己的 K/V 同样全程供给 ring——一卡卡住，整圈停摆。causal mask 下"未来"的 K/V 块可以跳过不算，但**仍须转发**：转发负担不随掩码减少，是下面负载不均的另一半来源。
 
 **因果掩码的负载不均问题**：causal mask 下 query 块 $i$ 只看 key 块 $\le i$，后面的块天生更重（后段 token 的 query 要看更多 key），朴素均分被最慢的卡拖住（约 2× 失衡）。解法是 **zigzag / 负载均衡分块**——交错分配使每卡的（大三角+小三角）面积相等。命名归属：Megatron-LM / TransformerEngine / NeMo 称 **zigzag**；TorchTitan / PyTorch 称 **load balancing**（`context_parallel` 的 `enable_load_balance` 选项）——同一思想，两个名字。
 
@@ -123,27 +137,80 @@ kernel 骨架（分块 + online softmax + 流水）一模一样，只是数据�
 
 ### 3.3 路线二：Ulysses（all-to-all 转置成 head 切分）｜算力切分
 
-不动 K/V 的位置，而是换切分的**维度**：attention 前用 all-to-all 把"序列切分"**转置成"head 切分"**——每卡拿到全部 token、只负责部分 head 的 Q/K/V，**每卡对自己名下的 head 做完整计算**（softmax 无需跨卡对齐）；attention 后再 all-to-all 换回序列切分。
+ring 费力地把 K/V 送来送去，Ulysses 换了个思路问：attention 里有没有一个**天然独立**的维度，直接按它分卡？有——head。
 
-能这么转的依据：**attention 的 softmax 从来不跨 head**。输入按 head 拆成 H 组独立的 `[T, d]`，每组独立算 $\text{softmax}(Q_h K_h^\top/\sqrt d)\, V_h$——head 0 的 softmax 只用自己 head 的 Q/K/V，与别的 head 零交互。head 间的整合发生在 attention 出口的 **o_proj**：各 head 输出 concat 成 `[T, H·d]` 后立刻乘 $W_O$ 压回 hidden（每一行同时看所有 head），此后 LayerNorm/MLP 看到的已是完整 hidden。所以 Ulysses 转置的只是"拆 head 之后、concat 之前"这一段——softmax 问题被**转置绕开而非解决**。
+**机制一句话：每卡先独立算自己 chunk 的 QKV（全 head），然后用 all-to-all 按 head 交换——让每张卡拿到【某一个 head 的全部 token】的 Q/K/V；attention 就在卡内完整地算；最后再一次 all-to-all 把结果换回各卡的 token 份。**
 
-- 优点：实现简单、吞吐好。
-- 限制：head 数是硬门槛。原版要求 head 数可被卡数整除；2024-10 后（DeepSpeed PR #6392）支持不均等切分，仅剩 **`num_kv_heads ≥ 卡数`** 一条硬约束；每卡要装下**全序列**的 Q/K/V 分片，超长序列的显存节省不如 ring。
+**完整流水线**（关键是第 0 步：投影在交换**之前**，各卡只投影自己的 chunk）：
+
+```
+第 0 步  各卡对自己的 chunk 做完整 QKV 投影（全 head）——逐 token 独立，零通信（3.1 前提）
+第 1 步  all-to-all #1：交换的是【投影后的 Q/K/V 分片】，不是原始输入
+         （先投影再交换，传输量更小；全 token 是收拢来的，不是重算的）
+第 2 步  attention：每卡对自己 head × 全 token 完整地算
+第 3 步  all-to-all #2：换回序列切分
+第 4 步  o_proj：各卡对自己 chunk 的完整输出做投影（concat 已在换回时完成）
+```
+
+以 4 卡、16 token、4 head 为例：
+
+```
+转置前（序列切，各持全 head）          转置后（head 切，各持全 token）
+GPU0: token [t0..t3],   head 0~3      all-to-all    GPU0: token [t0..t15], head 0
+GPU1: token [t4..t7],   head 0~3        ────────▶    GPU1: token [t0..t15], head 1
+GPU2: token [t8..t11],  head 0~3                     GPU2: token [t0..t15], head 2
+GPU3: token [t12..t15], head 0~3                    GPU3: token [t0..t15], head 3
+
+每卡对【自己 head 的全部 token】做完整 attention（softmax 卡内天然完整）
+attention 后再一次 all-to-all 换回：GPU0 拿回 [t0..t3] 全部 head 的结果
+```
+
+几何视角：这是一次**转置**——切分维度从"序列维"换到了"head 维"（token 份 × 全 head → 全 token × head 份），attention 结束再转回来。与 ring 的对比：ring 里 K/V **反复流经**每张卡（每块传 N-1 跳），Ulysses 里每份 Q/K/V 只**换手一次**（从序列 owner 送到 head owner）——数据移动的总量同为全量级，但次数和方向都不同。
+
+**为什么能转：attention 的 softmax 从来不跨 head。**多 head 本来就是 H 份互不通气的小 attention：head 0 只用自己的 $Q_0/K_0/V_0$ 算自己的 softmax（$\text{softmax}(Q_h K_h^\top/\sqrt d)\, V_h$），与 head 1 零交互。head 之间的整合要等到出口的 **o_proj**：各 head 输出 concat 成 `[T, H·d]` 后乘 $W_O$ 压回 hidden，此后 LayerNorm/MLP 看到的已是完整结果。所以"按 head 分给 8 张卡"在数学上天然合法——Ulysses 动的只是"拆 head 之后、拼回来之前"这一段。**softmax 的难题被转置绕开，而不是被解决。**
+
+**输出归属**（中间与最终分两段）：
+
+- **中间——按 head**：attention 结束时，每卡持"全部 token × 自己 head"（**head 条带**，与 ring 的行条带对偶）——**别人家的 token 也在算**。
+- **最终——回到 chunk**：第二次 all-to-all 把各 head 份拼回各家，每卡拿回"自己 chunk × 全 head"——**最终交付的还是自己 chunk 的输出**，只是它是 8 张卡各写一个 head 份、由 all-to-all 装订起来的（ring 则是每卡从头到尾独立算完自己的行）。
+- **没有归并**：softmax 在卡内天然完整——**既没有跨卡汇总，也不需要 online softmax 的跨卡版**，attention kernel 完全复用单卡实现。"实现简单、吞吐好"的来源，也是"转置绕开"的收益本体。
+- **附赠**：每条 head 条带都是完整三角、面积相等，**没有 causal 负载不均**，不需要 zigzag——ring 的不均换切法后自然消失。
+
+**代价**：绕开的账记在转置上——两次 all-to-all 是对 Q/K/V 分片的全量重排，且每卡的工作集是**全序列**（超长序列的显存节省不如 ring）。
+
+**限制**：head 数是硬门槛。原版要求 head 数可被卡数整除；2024-10 后（DeepSpeed PR #6392）支持不均等切分，仅剩 **`num_kv_heads ≥ 卡数`** 一条硬约束。
+
+（训练里没有 KV cache，K/V 用完即弃；若把 Ulysses 带到推理 prefill，持久 KV cache 会随第 0 步的投影自然落成 token 维分片——每卡存自己 chunk × 全 head，总量 1/N、零复制——decode 则交由 3.5 路线四处理：存储从来是另一条决策轴，只是投影步骤顺手决定了它最自然的落法。）
 
 ### 3.4 路线三：Pass-KV / all-gather（partial Q, full K/V）｜算力切分
 
-前两条路线都在"精细地移动/重排 K/V"，本路线反其道而行——**用一次粗放的全量通信换实现简单**：
+ring 逐跳流、Ulysses 换手一次——前两条路线都在"精细地"安排 K/V 的旅程。本路线反其道而行：**用一次粗放的全量通信，换实现最简单**。
 
-**做法。** 每卡只持有自己的 query 块；K/V 用一次 **all-gather** 把所有卡的分片收集起来，拼成完整的 K/V 放在本地；然后各卡独立跑一次普通的分块 attention（就是本地 FlashAttention），只对自己的 query 块算结果：
+**机制一句话：每卡只持有自己的 query 块；K/V 用一次 all-gather 把各卡的份拼成完整副本放本地；然后每卡跑一次标准 FlashAttention，只算自己的 Q 行块；算出的就是最终结果。**
+
+**完整流水线**（注意与 ring/Ulysses 的分界在第 1 步）：
 
 ```
-GPU0: Q=[t0..t3], K/V=[t0..t3]  ──all-gather──▶ 每卡本地都有完整 K/V
-GPU1: Q=[t4..t7], K/V=[t4..t7] ──all-gather──▶
+第 0 步  各卡对自己的 chunk 做完整 QKV 投影（全 head）——K/V 驻留本地（3.1 前提）
+第 1 步  all-gather：各卡把【别人的 K/V 份】收进来，拼出完整 K/V
+         （自己的没动、别人的是副本——ring/Ulysses 里别人的份"路过/换手"，这里直接"抄一份回家"）
+第 2 步  attention：每卡对自己的 Q 行块 × 本地完整 K/V 跑标准 FlashAttention
+         （softmax 卡内完整，不需要 online softmax 的跨卡版）
+第 3 步  o_proj：本地完成——没有第二次通信、没有归并
+```
 
-之后每卡：本地完整 softmax，无需任何跨卡对齐——attention 在卡内自然成立
+以 4 卡、16 token 为例：
+
+```
+GPU0: Q=[t0..t3],  K/V=[t0..t3]   ──all-gather──▶  每卡本地都拼出完整 K/V [t0..t15]
+GPU1: Q=[t4..t7],  K/V=[t4..t7]   ──all-gather──▶
+
+之后每卡：本地完整 softmax——attention 在卡内自然成立
 ```
 
 **为什么实现最简单。** softmax 的"先见全局 max"依赖在 all-gather 完成的那一刻就解决了——K/V 都在本地，直接用标准 FlashAttention 算，**不需要 online softmax 的跨卡版本，也不需要任何归并协议**：分布式部分只有一次 all-gather，attention kernel 完全复用单卡实现。
+
+**输出归属：每卡算出且只算出自己 query 块的最终输出——与 ring 完全相同**（行条带、独立算完、无跨卡汇总）。三条算力路线的最终归属其实一样，差异全在"K/V 怎么到眼前"：ring 让它流、Ulysses 让它换手、pass-KV 干脆抄一份放本地。
 
 **代价与适用边界。**
 
@@ -154,13 +221,40 @@ GPU1: Q=[t4..t7], K/V=[t4..t7] ──all-gather──▶
 | 显存 | **attention 瞬时峰值没省**（见下），序列太长时照样 OOM |
 | 后续 | 本卡算出的 O 就是最终结果，无需二次归并 |
 
-"不省显存"需要拆成两类才准确：**持久存储其实是省的**（每卡只存自己 chunk 的 K/V，1/N，与其他 CP 路线一致）；**不省的是 attention 时的瞬时工作集**——朴素 pass-KV 把完整 K/V 拼进本地显存再算，峰值 O(T)，"完整 K/V 放不进单卡"的显存墙原样保留。严格说逐块 gather + online softmax 可以把峰值压到 O(T/N)——但那已经滑向 ring attention 的形态（数据向计算流动、边收边算），所以产业语境里 pass-KV 指朴素形态（实现最简单是它的卖点），需要省峰值时直接切 ring 路线。
+"不省显存"需要拆成两类才准确：**持久存储其实是省的**（每卡只存自己 chunk 的 K/V，1/N——持久布局由第 0 步的投影顺手决定，与 3.3 相同）；**不省的是 attention 时的瞬时工作集**——完整 K/V 拼进本地显存再算，峰值 O(T)，"完整 K/V 放不进单卡"的显存墙原样保留。所以产业语境里的 pass-KV 特指朴素形态（实现最简单正是它的卖点）。
 
-所以它**只切算力、不切（峰值）显存**：适合"算力是瓶颈但单卡放得下 K/V"的中等长度请求（几 K ~ 几十 K），拿 prefill 的 TTFT 换一次 all-gather 的开销；对真正的超长序列（K/V 本身放不下）无能为力，那时只能回到 ring。代表场景：PyTorch CP API 的 pass-KV 模式、vLLM PCP 的 "partial Q + full K/V" 策略（见 4.1）。**实现佐证**：PyTorch 的 CP 里没有独立的 pass-KV 机制——它是 Ring 框架的一个选项（`set_rotate_method`：`ALL_GATHER` 默认、`ALL_TO_ALL` 备选，两者都是 pass-KV 变体，Llama3 训练用 `ALL_GATHER`），恰好印证了上一段"逐块 gather 就滑向 ring 形态"的同源关系。
+因此它**只切算力、不切（峰值）显存**：适合"算力是瓶颈但单卡放得下 K/V"的中等长度请求（几 K ~ 几十 K），拿 prefill 的 TTFT 换一次 all-gather 的开销；对真正的超长序列（K/V 本身放不下）无能为力，那时只能回到 ring——为什么"回到 ring"顺理成章，见下。
+
+**与路线一的关系（收尾深读）：一家人，一个决策点。**ring 和 pass-KV 不是并列路线，而是同一条谱系的两个端点，决策点只有一个：**收进来的 K/V 是"落地驻留"还是"流过即弃"**——在存储层级图上，就是远端数据**有没有在本地 HBM 歇这一脚**：
+
+```
+单卡 FlashAttention：  HBM（本地本来就有）──▶ SRAM
+pass-KV：             远端 ──▶ 本地 HBM（歇一脚）──▶ SRAM         ← 落地
+ring：                远端 ──▶ 直达 SRAM（跳过本地 HBM，算完即弃）  ← 流过
+```
+
+歇与不歇完全对称：歇了，K/V 落地成普通本地张量——kernel 完全看不出它是拼装来的（"零改动复用"的物理原因：数据来源的信息在落地那一刻就抹掉了）——但峰值 O(T)；不歇，峰值 O(T/N)，但 kernel 必须改成流式协议，重叠变生死攸关。三个同源证据：NCCL 的 all-gather 底层本身就是环形实现（网络拓扑上是同一个动作，差别只在"存起来慢慢算"还是"边到边算扔"）；PyTorch 的 CP 里没有独立的 pass-KV 机制——它是 Ring 框架的选项（`set_rotate_method`：`ALL_GATHER` 默认、`ALL_TO_ALL` 备选，Llama3 训练用 `ALL_GATHER`）；中间还有连续带——逐块 gather + online softmax 即滑向 ring 形态。选哪一点由唯一的环境变量决定：**单卡放不放得下完整 K/V**。
 
 ### 3.5 路线四：KV 原地分片 + 部分结果归并（decode 方向）｜显存切分
 
-decode 每步只有 1 个 query token，算力切分组的**三条路线全都不划算**：ring 传一圈大块 K/V 只为算 1 行 score；Ulysses 要求 head 数够多还切不了显存；pass-KV 更是把整个 KV cache 搬一遍。decode 方向的产业路线反过来——**数据不动，计算就地，只汇总结果**：
+decode 每步只有 **1 个** query token，算力切分组的三条路线全都不划算：ring 传一圈大块 K/V 只为算 1 行 score；Ulysses 切不了显存还要求 head 富余；pass-KV 干脆把整个 KV cache 搬一遍。decode 方向的路线整个反过来——**数据不动，计算就地，只回传摘要**。
+
+**机制一句话：KV cache 沿 token 维分片、原地不动；每步把 q（1 行）广播到全部卡，各卡对自己的段算 partial attention，交出"本地输出 + 本地 LSE"；一次小通信把八份局部答案加权归并成【这个 token 的 attention 输出行】——与对全部上下文一次算 softmax 严格相等。**（归并产物归谁，见输出归属）
+
+**完整流水线**（前提与前三条不同：KV cache **早已分片驻留**，不是本流水线建立出来的——它怎么来的，见第 1 步）：
+
+```
+第 0 步  分片已就位：每卡持 1/N 的 KV cache
+第 1 步  本步输入 = 上一步生成的新 token，经投影得到 Q/K/V（3.1 前提）：
+         Q 算出后广播（谁来算是实现细节）；K/V 只由【owner 卡】单点算出
+         并写入本地 cache——写入即分片，第 0 步的前提由此持续维持
+第 2 步  q（1 行，KB 级）已在各卡——广播这 1 行远比搬任何 K/V 分块便宜
+第 3 步  各卡对本地段算 partial attention（1 行 q × 本地列块）
+         → 本地输出 o_i + 本地 LSE（本地 online softmax）
+第 4 步  小通信：交换 {o_i, L_i} → 全局 LSE → 加权合并 → 这个 token 的输出行
+```
+
+以 4 卡为例：
 
 ```
 GPU0 持有 K/V[0 .. T/N)      GPU1 持有 K/V[T/N .. 2T/N)     ...
@@ -174,13 +268,17 @@ q 对本段算 partial attn       q 对本段算 partial attn
         全局 LSE → α_i = exp(L_i − L) → O = Σ α_i·o_i
 ```
 
-1. KV cache 沿 token 维度分片后**原地不动**，每卡对自己的分片独立算完本地 online softmax，得到本地归一输出 $o_i$ + 本地 LSE（$L_i = m + \log l$）
-2. 小通信汇总 LSE，算全局 LSE：$L = \max_i L_i + \log\sum_i e^{L_i - \max}$
-3. LSE 加权合并：$O = \sum_i \alpha_i o_i,\ \alpha_i = e^{L_i - L}$——与对全序列做一次 softmax **严格等价**（单卡内 online softmax 的"块间归并"放大到"卡间"）
+**为什么严格等价：这就是 online softmax 的"块间归并"放大到"卡间"。**单卡内，online softmax 把逐块的 $m/l/O$ 按固定公式归并；跨卡只是把"块"换成"卡"——粒度变了、公式没变：本地 $L_i = m + \log l$，全局 $L = \max_i L_i + \log\sum_i e^{L_i - \max}$，$O = \sum_i \alpha_i o_i,\ \alpha_i = e^{L_i - L}$。LSE 满足结合律（姐妹篇），所以无论 KV 怎么分、分几段，结果与对全序列做一次 softmax **严格相等**。
 
-每层每头只传几个标量 + 一行输出，通信量极小。与算力切分组的关系一句话概括：**那三条是"数据向计算流动"，本路线是"计算向数据靠拢、只回传摘要"**。代表实现是 vLLM DCP（见 4.2）。
+**输出归属：与前几条相反——没有任何一张卡单独算出最终输出。**每卡只有那一行的**部分和**，最终输出由第 4 步的归并产生；行数只有 1，"归属"问题收敛为"谁做归并"。归并的产物**不回到某一张卡**——与第 1 步恰好对称，都是"谁用给谁"：K/V 只有 owner 卡要用，所以只有它算、只写它那里；层输出**所有卡都要用**（下游层的权重切在各卡上），所以归并后人人有份（常见实现是顺手切成各卡的 hidden 份）。
+
+几何上这是**列切**：每卡算"全部行 × 自己的列块"（图中的 q × 本段 KV）——只是每一行的**片段**，softmax 的分母被切在各卡上，所以归并（第 4 步）必须留在卡间、attention 结束时做。这与行切恰成对偶：行切（3.2）每卡拿完整条带、归并在卡内时间轴上、无跨卡汇总；列切每卡只有行片段、归并在卡间、结束时一次做。decode 时行数只有 1，行切列切在图上难以区分，区别全在"归并放哪、谁传摘要"。
+
+通信账要分"量"和"次数"看：**量**极小——每层每头只传几个标量 + 一行输出；**次数**躲不掉——每个 attention 层、每个 decode 步至少两次集合通信：Q 下行广播（每层的 Q 都不同，每层重发）+ 结果上行归并（实现上常拆成 AG LSE + RS 输出）。单次 KB 级、全组同步、延迟固定，这是维护分片布局的每步代价（具体实现的每层调用次数见 4.2 通信后端）。与算力切分组的关系一句话概括：**那三条是"数据向计算流动"，本路线是"计算向数据靠拢、只回传摘要"**——"谁小谁动"在 decode 的形态下永远指向 Q，数据流向因此反转。
 
 ### 3.6 两组需求、四种路线对比
+
+对比之前先立一条贯穿的原则：**算力切分只规定"谁算哪些行"，不规定"谁存哪些 KV"**——存储布局是另一个正交决策轴。训练里 K/V 是用完即弃的 activation，存储问题不存在；推理里 K/V 会落为持久 KV cache，怎么存（复制还是分片）取决于 decode 的利益，与 prefill 算力怎么切无关。四条路线里只有路线四以存储布局为第一目标，其余三条的存储只是计算安排的副产品（分头、分块或全量，见各节）。
 
 **算力切分组**（prefill/训练——切的是"每卡算几行"，差别在 K/V 怎么到计算处）：
 
@@ -198,7 +296,7 @@ q 对本段算 partial attn       q 对本段算 partial attn
 |---|---|---|---|---|
 | KV 原地分片 | **不动** | LSE 标量 + partial 输出 | LSE 加权归并 | decode（算力不是瓶颈），省显存不加卡 |
 
-这组不与前三条竞争：decode 时 query 只有 1 个 token，"搬 K/V 给计算"全都不划算——**让计算就地发生、只传摘要**是唯一合理解。生产上 prefill 与 decode 分别选用两组的路线（如 vLLM：PCP 用 pass-KV/ring，DCP 用 KV 分片，见第 4 章）。
+这组不与前三条竞争：decode 时 query 只有 1 个 token，"搬 K/V 给计算"全都不划算——**让计算就地发生、只传摘要**是唯一合理解。生产系统按生命周期阶段分别取用两组：训练只用第一组（没有 KV cache）；推理服务 prefill 用第一组、decode 用第二组（一个具体实现见第 4 章 vLLM）。
 
 ## 4. vLLM 的两阶段实现
 
