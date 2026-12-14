@@ -133,7 +133,7 @@ Ring Attention:   远端 GPU ──逐块搬运（ring 传一圈）──▶ 本
 kernel 骨架（分块 + online softmax + 流水）一模一样，只是数据来源变了。但类比有两个边界：
 
 1. **带宽差一个量级，重叠从优化变成生命线**。HBM ~2（A100）~3.35（H100）TB/s、NVLink ~600（A100）~900（H100）GB/s、跨节点 IB ~50 GB/s（400Gb/s 单向 per-NIC，实际有效常约一半）——远端层比 HBM 慢得多，FlashAttention 里异步预取是锦上添花，ring 里**通信与计算重叠是生死攸关**：K/V 在路上传的同时必须算着上一块，否则 GPU 大部分时间在等网络。
-2. **远端不是哑存储，而是也在算的同伴**。HBM 只会被读；ring 里的其他 GPU 一边把 K/V 转发给你、一边在算自己的 query chunk——每个 GPU 同时是别人的"HBM"和自己的计算核。这个不对称正是 zigzag 负载均衡存在的理由：HBM 是均匀的，而 ring 上的"存储"们各自要干的计算量不同（causal mask 下后段卡更重），会拖慢整圈 K/V 的转发。
+2. **远端不是哑存储，而是也在算的同伴**。HBM 只会被读；ring 里的其他 GPU 一边把 K/V 转发给你、一边在算自己的 query chunk——每个 GPU 同时是别人的"HBM"和自己的计算核。这个不对称会**加剧**上文的不均：HBM 是均匀的，而 ring 上的"存储"们各自要干的计算量不同（causal mask 下后段卡更重）——慢卡不仅自己晚交答案，还拖慢整圈 K/V 的转发，zigzag 因此更不可省。
 
 ### 3.3 路线二：Ulysses（all-to-all 转置成 head 切分）｜算力切分
 
@@ -288,7 +288,7 @@ q 对本段算 partial attn       q 对本段算 partial attn
 | Ulysses | all-to-all 转置成 head 切分 | Q/K/V 重排 | 转置后卡内自然完成 | `num_kv_heads ≥ 卡数`，中等长序列 |
 | Pass-KV | all-gather 完整 K/V | 完整 K/V | 本地完整 softmax（kernel 复用单卡） | 中等长度（单卡放得下 K/V），省算力不省显存 |
 
-组内演进逻辑：能 all-gather 就 all-gather（最简单）；K/V 太大就改 ring 逐跳传；head 富余时可选 Ulysses 换一种切法。三条路线**选一条**即可。
+组内演进逻辑（3.4 深读的决策树）：先问**单卡放不放得下完整 K/V**——放得下选 pass-KV（最简单），放不下只能 ring（两者本是一条谱系的端点）；head 富余时，Ulysses 提供换维度的备选（转置绕开 softmax 对齐，且免去 zigzag）。三条路线**选一条**即可。
 
 **显存切分组**（decode——切的是"每卡存几段 KV"）：
 
@@ -300,20 +300,20 @@ q 对本段算 partial attn       q 对本段算 partial attn
 
 ## 4. vLLM 的两阶段实现
 
-推理的 prefill 与 decode 特征、SLO 不同，vLLM 把 CP 分成两半，**恰好对应第 3 章的两组路线**：
+推理的 prefill 与 decode 特征、SLO 不同，vLLM 把 CP 分成两半——正是 3.6 结尾"生产系统按生命周期阶段取用两组"的落地。但**对应不是对称的**：PCP 是第一组的原样实现，DCP 只继承了路线四的地基：
 
 | | PCP（prefill） | DCP（decode） |
 |---|---|---|
-| 对应第 3 章 | 算力切分组（pass-KV / ring） | 显存切分组（KV 原地分片 + LSE 归并） |
+| 与第 3 章的关系 | **第一组的原样实现**："partial Q + full K/V" = 路线三、"partial Q + partial K/V" = 路线一 | **继承路线四的地基**（token 维分片 + LSE 归并）；其 prefill 的**列切**是路线谱系之外的新形式（见 4.2 机制 2） |
 | 瓶颈 | 算力（attention O(T²)，TTFT 长） | 显存（KV cache O(T)，占 batch 空间） |
-| 切什么 | 输入序列的 **Q 计算量** | **KV cache 沿 token 维度** |
+| 切法（§3 几何） | **行切**（Q 行块） | **列切**（KV 列块） |
 | 加不加 GPU | 加（TP×PCP 个 GPU，摊算力） | **不加**（消除 KV 冗余复制） |
-| 通信 | 重（K/V ring 传递或 all-gather） | 轻（LSE 标量 + partial 输出） |
+| 通信 | 重（K/V 全量搬运：一次 all-gather 或 ring 逐跳） | 轻（Q 广播 + LSE 归并；每层 ≥2 次小集合通信，见 3.5 通信账） |
 | 成熟度 | 限制多，仍在开发，暂不适合生产 | **生产主力**（MLA/GQA 均支持，可与 MTP 组合） |
 
 ### 4.1 PCP（Prefill Context Parallel）
 
-把请求的 T 个 token 切成 N 份。两种策略：partial Q + full K/V（中等长度，pass-KV 式）、partial Q + partial K/V（超长请求，ring attention）。示例（ROCm eager）：
+把请求的 T 个 token 切成 N 份。两种策略正是第一组的两条："partial Q + full K/V"（中等长度，= **路线三** pass-KV）、"partial Q + partial K/V"（超长请求，= **路线一** ring attention）。示例（ROCm eager）：
 
 ```bash
 VLLM_ROCM_USE_AITER=1 vllm serve deepseek-ai/DeepSeek-V4.1-Flash \
