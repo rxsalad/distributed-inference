@@ -61,12 +61,12 @@
 
 易混区分：
 
-1. **Activation ≠ KV cache**。KV cache 特指**推理时为增量 decode 缓存的 K/V**（O(T)，跨请求逐步积累）；activation 是单次前向的中间量，用完即弃。DCP 省的是 KV cache，训练 CP 省的是 activation。
+1. **Activation ≠ KV cache**。KV cache 特指**推理时为增量 decode 缓存的 K/V**（O(T)，随 decode 步逐步增长）；activation 是单次前向的中间量，用完即弃。DCP 省的是 KV cache，训练 CP 省的是 activation。
 2. **训练时 activation 更重**：反向传播需要它们（除非重计算），是硬约束；推理 prefill 里用完即弃，瓶颈移到 KV cache 与算力。
 
 ## 2. 动机：为什么需要 CP
 
-传统解法（activation 全量重计算 ~30% 额外开销、加大 TP 度）都有墙：TP 度过高后每层计算太短，无法掩盖通信延迟。CP 把每卡计算与显存近似按 CP 度等分，绕开这些限制。
+为什么不用现成手段解决长上下文？训练侧的老办法是 activation 重计算（约 30% 额外计算）——只救显存，救不了算力；推理侧的办法是加大 TP 度——但 TP 度过高后每层计算太短，通信掩盖不住。CP 的回答是给"可切的维度"再添一个：**序列维**——把每卡的计算与显存近似按 CP 度等分，绕开这两堵墙。
 
 而长上下文请求有两个瓶颈——**背后都是 attention 的 O(T²)/O(T) 规模，但卡在两个不同的资源上**（也是 vLLM 拆成 PCP/DCP 两半、第 3 章技术路线分两组的原因）：
 
@@ -616,6 +616,21 @@ DCP 上升的三个硬证据（2026 年中）：① 官方 Recipes 全线收录 
 - [vllm-ascend — Context Parallel (CP) 设计文档](https://docs.vllm.ai/projects/ascend/en/main/developer_guide/Design_Documents/context_parallel.html)
 - [vLLM DCP and PCP: Decode and Prefill Context Parallelism](https://zhongzhoutan-coder.github.io/frameworks/serving/vllm/vllm-context-parallelism/)
 - [vLLM DCP Attention: From Local LSE to Exact Global Output](https://zhongzhoutan-coder.github.io/frameworks/serving/vllm/dcp-attention/)
+
+### 2026-12 核查引用的 PR / RFC（组合支持与 PCP 限制解除的版本落点）
+
+- [vLLM PR #56157 — PCP+DCP 组合（sparse-MLA）](https://github.com/vllm-project/vllm/pull/56157)（v0.30.0）
+- [vLLM PR #56881 — DCP prefill 路径（_context_parallel_compute_prefill_context）](https://github.com/vllm-project/vllm/pull/56881)
+- [vLLM PR #62029 — FlashInfer DCP prefill](https://github.com/vllm-project/vllm/pull/62029)（v0.33）
+- [vLLM PR #52162 — PCP decode 请求分片到各 rank](https://github.com/vllm-project/vllm/pull/52162)（v0.32）
+- [vLLM PR #59857 — PCP + prefix caching](https://github.com/vllm-project/vllm/pull/59857)、[PR #62377 — PCP decode CUDA graph](https://github.com/vllm-project/vllm/pull/62377)（v0.33）
+- [vLLM PR #59139 — PP×PCP](https://github.com/vllm-project/vllm/pull/59139)（v0.32）、[PR #57075 — PCP+DP/EP/MTP](https://github.com/vllm-project/vllm/pull/57075)（v0.31）
+- [vLLM PR #50493 / #53324 — DCP + prefix caching](https://github.com/vllm-project/vllm/pull/50493)、[PR #61464 — spec decode + DCP](https://github.com/vllm-project/vllm/pull/61464)
+- [vLLM PR #50611 — NIXL P/D × DCP](https://github.com/vllm-project/vllm/pull/50611)
+- [vLLM PR #72386 — 组合 PCP+DCP 的 packed all-to-all（draft）](https://github.com/vllm-project/vllm/pull/72386)
+- [vLLM Issue #63208 — MTP draft prefill under PCP（进行中）](https://github.com/vllm-project/vllm/issues/63208)
+- [vLLM RFC #21305 — vllm-ascend 移除 GQA 的 DCP](https://github.com/vllm-project/vllm/issues/21305)
+- [DeepSpeed PR #6392 — Ulysses head 不均等切分](https://github.com/deepspeedai/DeepSpeed/pull/6392)
 
 ### 数学基础（姐妹篇）
 
