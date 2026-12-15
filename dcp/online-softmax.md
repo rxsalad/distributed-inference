@@ -1,4 +1,4 @@
-# 在线 Softmax（Online Softmax）笔记
+# 在线 Softmax（Online Softmax）笔记 
 
 > 按"attention 怎么算 → 面临什么挑战 → 在线 softmax 方案 → 应用、历史与硬件"展开。姐妹篇：[context-parallel.md](context-parallel.md)（CP 的分片与通信）。
 

@@ -1,4 +1,4 @@
-# 上下文并行（Context Parallelism, CP）综述
+# 上下文并行（Context Parallelism, CP）综述 
 
 > 概念、动机、技术路线、vLLM 实现。姐妹篇：[online-softmax.md](online-softmax.md)——CP 的数学基础（序列切开后 softmax 为何严格成立）。
 > 配套实测：[decode-context-parallelism.md](decode-context-parallelism.md)——B300×8 上 TP8/DCP/DPA 的对比实验（本文实测数字的出处，口径见文末附录）。
