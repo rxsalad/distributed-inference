@@ -304,12 +304,14 @@ q 对本段算 partial attn       q 对本段算 partial attn
 
 | | PCP（prefill） | DCP（decode） |
 |---|---|---|
-| 与第 3 章的关系 | **第一组的原样实现**："partial Q + full K/V" = 路线三、"partial Q + partial K/V" = 路线一 | **继承路线四的地基**（token 维分片 + LSE 归并）；其 prefill 的**列切**是路线谱系之外的新形式（见 4.2 机制 2） |
+| 与第 3 章的关系 | **第一组的原样实现**："partial Q + full K/V" = 路线三、"partial Q + partial K/V" = 路线一 | **继承路线四的地基**（token 维分片 + LSE 归并），且 prefill 也走同一套归并（core 已有 DCP prefill 路径，见 4.2 机制 2） |
 | 瓶颈 | 算力（attention O(T²)，TTFT 长） | 显存（KV cache O(T)，占 batch 空间） |
 | 切法（§3 几何） | **行切**（Q 行块） | **列切**（KV 列块） |
 | 加不加 GPU | 加（TP×PCP 个 GPU，摊算力） | **不加**（消除 KV 冗余复制） |
 | 通信 | 重（K/V 全量搬运：一次 all-gather 或 ring 逐跳） | 轻（Q 广播 + LSE 归并；每层 ≥2 次小集合通信，见 3.5 通信账） |
-| 成熟度 | 限制多，仍在开发，暂不适合生产 | **生产主力**（MLA/GQA 均支持，可与 MTP 组合） |
+| 成熟度 | 快速成熟中：v0.30~0.33 已解除大部分限制（**官方文档清单滞后于代码**，见 4.1）；GQA/MQA 限 PCP | **生产主力**（MLA/GQA 均支持，可与 MTP 组合） |
+
+"加不加 GPU"是两个方案最本质的经济差异：**PCP 是资本开支**——它的每份算力来自一张实体卡（TP=8 开 PCP=2 就要 16 卡），买的是 prefill 算力；**DCP 是配置优化**——还在原 TP 组的 8 张卡内（`tp ≥ dcp` 且整除），只是把 KV 从"8 份复制"改成"1 份分片"，把浪费的 7 份显存收回来（7.92× 容量），票价只有每步 2~4 ms 的归并税。
 
 ### 4.1 PCP（Prefill Context Parallel）
 
@@ -321,26 +323,18 @@ VLLM_ROCM_USE_AITER=1 vllm serve deepseek-ai/DeepSeek-V4.1-Flash \
   --prefill-context-parallel-size 2 --no-enable-prefix-caching --enforce-eager
 ```
 
-限制较多：要求 PP=DP=DCP=1；不支持 microbatching、投机解码、KV transfer、prefix caching、MegaMoE、ROCm monokernel；TP 与 PCP 相乘（TP=2 + PCP=2 需 4 卡）。仍在活跃开发。
+限制曾经很多，但**截至 2026 年底大部分已在代码里解除，官方文档的清单滞后**（逐条状态见下表）。仍剩的硬约束：GQA/MQA 只支持 PCP 且须 DCP=1；MegaMoE、ROCm monokernel 等后端组合；TP 与 PCP 相乘不变（TP=2 + PCP=2 需 4 卡）。
 
-**为什么 TP×PCP 相乘——它们切的是两个正交的维度。** TP×PCP 张卡可以理解成一个二维网格：
+**为什么 TP×PCP 相乘——它们切的是两个正交的维度**，TP×PCP 张卡是一个二维网格（TP=2、PCP=2）：
 
 ```
-                PCP 维度（切序列）
-                chunk 0          chunk 1
-              ┌───────────────┬───────────────┐
- TP 维度       │ GPU0           │ GPU1           │   ← 序列前半段 [t0..t/2)
- （切权重/头）  │ TP rank 0      │ TP rank 0      │      的 Q，持 TP 分片 0 的权重
-              ├───────────────┼───────────────┤
-              │ GPU2           │ GPU3           │   ← 序列前半段 [t0..t/2)
-              │ TP rank 1      │ TP rank 1      │      的 Q，持 TP 分片 1 的权重
-              └───────────────┴───────────────┘
-                                  ↓
-              GPU1/GPU3 处理后半段 [t/2..t)
+                 PCP 维（切序列）：chunk 0     chunk 1
+TP 维（切权重/head） TP rank 0：    GPU0          GPU1
+                    TP rank 1：    GPU2          GPU3
 ```
 
-- **PCP 维**（横向分组）：把输入序列切成 PCP 份，每组算一段——每组 query 行数减少，这是**算力切分**
-- **TP 维**（组内）：每组的 TP 张卡按权重/head 维度切分，协作算同一段序列——这是**权重切分**
+- **PCP 维（列）**：序列切成 PCP 份——GPU0/2 管前半段的行，GPU1/3 管后半段的行，每组行数减少 → **算力切分**
+- **TP 维（行）**：管同一段的 TP 张卡按权重/head 维度切分、协作算它 → **权重切分**
 
 卡数 = 序列份数（PCP）× 每份内部的合作卡数（TP），即 `world_size = TP × PCP`。
 
@@ -355,31 +349,31 @@ rank 1: [t32 ... t63]   ← 后半段，连续区间
 
 softmax 按行独立，query 行怎么分组数学上都成立；选连续段是因为块表局部性好、整块通信、与 causal mask 的三角结构对齐。causal 负载不均的处理差异：Megatron 用 zigzag；vLLM 的 PCP 用 chunk 调度吸收（chunk 动态调度，长短请求混合的 batch 各 step 自然摊平）。
 
-**为什么限制这么多——每条都不是随意的，共同根源是：PCP 把一个请求的计算拆到了多卡/多个时间片上，而 vLLM 的很多机制假设"一个请求在一组卡上完整地算"。**逐条归因：
+**为什么限制这么多——每条都不是随意的，共同根源是：PCP 把一个请求的计算拆到了多卡/多个时间片上，而 vLLM 的很多机制假设"一个请求在一组卡上完整地算"。**逐条归因（含当前状态）：
 
-| 限制 | 根源 |
-|---|---|
-| 要求 PP=DP=DCP=1 | PCP 已把卡组织成 TP×PCP 二维网格，再叠 PP/DP 通信域组合爆炸；DCP 则是互斥的独立机制（见 4.2 命名澄清）——先只打通最简单拓扑 |
-| 不支持 microbatching | chunk 调度本身已把长 prefill 切成多个时间片流水推进，再叠多请求交错，调度状态机失控 |
-| 不支持投机解码 | 投机解码要一次验证多个 draft token（decode 侧的小 prefill），与 chunk 化 prefill 路径的调度逻辑打架 |
-| 不支持 prefix caching | prefix cache 复用"整个请求的完整 KV"；PCP 下 KV 按序列段分散在各卡且 prefill 被切时间片——cache 索引/失效/跨卡命中都要重新设计 |
-| 不支持 KV transfer | KV 已按 PCP 维度分布，再叠跨实例迁移（disaggregated serving）分布方式对不上 |
-| `--enforce-eager` | chunk 间动态调度（序列长短不一、块数不同）CUDA graph 捕获不了，只能回退 eager，性能再打折扣 |
+| 限制 | 根源 | 状态（2026 底） |
+|---|---|---|
+| 要求 PP=DP=DCP=1 | PCP 已把卡组织成 TP×PCP 二维网格，再叠 PP/DP 通信域组合爆炸——先只打通最简单拓扑 | 部分解除（PP×PCP v0.32；PCP×DCP v0.30，见 4.4） |
+| 不支持 microbatching | chunk 调度本身已把长 prefill 切成多个时间片流水推进，再叠多请求交错，调度状态机失控 | 未变 |
+| 不支持投机解码 | 投机解码要一次验证多个 draft token（decode 侧的小 prefill），与 chunk 化 prefill 路径的调度逻辑打架 | 进行中（#63208） |
+| 不支持 prefix caching | prefix cache 复用"整个请求的完整 KV"；PCP 下 KV 按序列段分散在各卡且 prefill 被切时间片——索引/失效/跨卡命中都要重新设计 | 已解除（v0.33，#59857） |
+| 不支持 KV transfer | KV 已按 PCP 维度分布，再叠跨实例迁移（disaggregated serving）分布方式对不上 | 未打通（见 4.4 PCP×PDD） |
+| `--enforce-eager` | chunk 间动态调度（序列长短不一、块数不同）CUDA graph 捕获不了，只能回退 eager，性能再打折扣 | 已解除（v0.33 PCP decode CUDA graph，#62377） |
 
-规律：**每条限制都是"chunk 化 prefill 路径"与"vLLM 某个既有优化"的交互路径尚未打通**——算法本身（ring attention）早已成熟，难的是与推理引擎调度生态逐个握手。一句话：**DCP 是"在现有引擎的缝隙里加一层分片"（对调度器透明，各机制基本不受影响），PCP 是"动引擎的调度主干"**——这也正是 vLLM 主推 DCP 的深层原因（DCP 限制为何少的完整对照见 4.2/4.3）。
+规律：**每条限制都是"chunk 化 prefill 路径"与"vLLM 某个既有优化"的交互路径尚未打通**——算法本身（ring attention）早已成熟，难的是与推理引擎调度生态逐个握手；状态列显示这些握手正在逐个完成。一句话：**DCP 是"在现有引擎的缝隙里加一层分片"（对调度器透明，各机制基本不受影响），PCP 是"动引擎的调度主干"**——这也正是 vLLM 主推 DCP 的深层原因（DCP 限制为何少的完整对照见 4.2/4.3）。
 
-**这个方案下 decode 怎么处理。**确定的部分：PCP 在 prefill 时把 K/V 就地写进了**各卡自己的 KV cache**——prefill 结束后 **KV 天然已是分片驻留的**（切 query 的副产品）。但 decode 怎么消化这份分片 KV，不能想当然推断成"自动 LSE 归并"：vLLM 官方文档只把 PCP/DCP 当两个独立特性，未描述 PCP 实例的 decode 细节；vllm-ascend 设计文档的描述是——**DCP=1 时 decode 走轮转请求所有权**：每个请求每步归一个 owner rank 处理，而不是 DCP 式的"Q 复制 + LSE 归并"。由此"要求 DCP=1"这条限制的正确解读是 **PCP 与 DCP 互斥、PCP 实例明确不启用 DCP**，而不是"KV 已被 PCP 分好、DCP 隐含生效"——要 DCP 式的 decode（3.5 节路线）就直接开 DCP，不必借道 PCP。配套工程细节（[vllm-ascend 设计文档](https://docs.vllm.ai/projects/ascend/en/main/developer_guide/Design_Documents/context_parallel.html)）：采样前各卡 chunk 的 hidden state all-gather 回全局 batch 顺序；每卡跟踪自己分片的有效 KV 长度；MLA 与 GQA 后端的 chunked prefill 走不同路径。
+**这个方案下 decode 怎么处理。**确定的部分：PCP 在 prefill 时把 K/V 就地写进了**各卡自己的 KV cache**——prefill 结束后 **KV 天然已是分片驻留的**（切 query 的副产品）。但 decode 怎么消化这份分片 KV，不能想当然推断成"自动 LSE 归并"：vLLM 官方文档未专门描述 PCP 实例的 decode 路径；vllm-ascend 设计文档的描述是——**DCP=1 时 decode 走轮转请求所有权**：每个请求每步归一个 owner rank 处理（cache 更新同步、所有权可轮换），而不是 DCP 式的"Q 复制 + LSE 归并"；core 侧对应 v0.32 的 "decode requests sharded across PCP ranks"（#52162）。要 DCP 式的 decode（3.5 节路线）就直接开 DCP——如今 PCP+DCP 也可同开（见 4.4）。配套工程细节（[vllm-ascend 设计文档](https://docs.vllm.ai/projects/ascend/en/main/developer_guide/Design_Documents/context_parallel.html)）：采样前各卡 chunk 的 hidden state all-gather 回全局 batch 顺序；每卡跟踪自己分片的有效 KV 长度；MLA 与 GQA 后端的 chunked prefill 走不同路径。
 
 ### 4.2 DCP（Decode Context Parallel）——生产主力
 
 DCP 是 3.5 节路线的 vLLM 实现：`-dcp <size>` 把 KV cache 沿 token 维度切到 TP 组各卡，attention 改为"列切 + LSE 归并"，**不加卡、只消除 KV 复制**。
 
-**命名澄清**：名字里的 "Decode" 说的是"为谁而做"，不是"只在谁身上生效"——`-dcp` 开启的是一个贯穿 prefill/decode 全周期的 **"KV 分片模式"**（收益几乎全部来自 decode，所以叫这个名字；"prefill 阶段的 CP"的命名位置被 PCP 占了）。但两者不在一个层面：**PCP 切的是计算分工（行切，加卡），DCP 定义的是存储布局（列切，不加卡）**——概念上正交，实现上互斥（PCP 要求 `DCP=1`，见 4.1/4.4）。
+**命名澄清**：`-dcp` 虽然名字带 "Decode"，但它开启的**不是"只管 decode 的开关"，而是从头到尾生效的 KV 分片模式**——prefill 期间每块 KV 就分着写（否则容量不可能到 7.92×），decode 期间在这个分片上就地计算。叫 "Decode" 只是因为**收益几乎全部来自 decode**：prefill 用它不赚不亏（实测 TTFT 与 TP8 持平），decode 用它容量翻 8 倍。另外 PCP 和 DCP 不在一个层面：**PCP 切的是计算（行切，加卡），DCP 定的是存储（列切，不加卡）**——概念正交，实现可组合（v0.30 起可同开，唯 GQA/MQA 只支持 PCP 且须 DCP=1，见 4.4）。
 
 **四个核心机制**：
 
 1. **KV 分片**：轮转表（部署时固定，`block0→GPU0, block1→GPU1 ... block7→GPU7, block8→GPU0`，粒度由 `cp_kv_cache_interleave_size` 控制）+ 虚拟 block 表（逻辑 token → `(rank, 本地 block)`，对调度器透明）。轮转而非对半的原因：decode 是增量写，对半会让新 token 永远落在后半段卡、迅速失衡；轮转使未来 token 天然均摊到各卡。
-2. **列并行**：score 矩阵 $S \in \mathbb{R}^{T\times T}$，PCP 按行切、DCP 按列切——每卡算"全部 query 行 × 自己的列分片"，各卡拼起来正好完整的 $T\times T$，总计算量不增不减、天然均分。所以 prefill 阶段 DCP 也在工作（Q 不分片，各卡算 $T_{chunk}$ 行 × 本地列），与 decode 用同一套归并算子，只是 Q 从 1 行变 $T_{chunk}$ 行——注意这是 **vllm-ascend 设计文档的口径**；vLLM 官方博客把 prefill 明确排除在 DCP 之外（列入 PCP 路线图），且 Ascend 的描述里 prefill 的 Q 同样按 chunk 分给各 rank。
+2. **列并行**：score 矩阵 $S \in \mathbb{R}^{T\times T}$，PCP 按行切、DCP 按列切——每卡算"全部 query 行 × 自己的列分片"，各卡拼起来正好完整的 $T\times T$，总计算量不增不减、天然均分。所以 prefill 阶段 DCP 也在工作（Q 不分片，各卡算 $T_{chunk}$ 行 × 本地列），与 decode 用同一套归并算子，只是 Q 从 1 行变 $T_{chunk}$ 行——**vLLM core 已有真实的 DCP prefill 路径**：PR #56881 的 `_context_parallel_compute_prefill_context`（chunked prefill 走共享 MLA 实现，测试断言 partial/lse 归并）、v0.33 的 FlashInfer DCP prefill（#62029）。官方博客（2026-08）把 prefill 划给 PCP 路线图的口径**滞后于代码**——博客写作早于这些合入；vllm-ascend 设计文档描述的细节略有差异（逐 chunk 收拢 context KV 恢复连续序再算当前 query chunk，归并同样 partial+LSE）。
 3. **分工原则**：**Q 全员算、KV 谁存谁算**——Q 及所有非 attention 层标准 TP8（每卡全量 token），KV 由轮转到的卡算并写入本地（算 1/8、存 1/8、零搬运、零冗余，依据是 3.1 的逐 token 独立投影前提）。
 4. **带宽分摊**：decode 每步每卡只扫自己名下的 1/8 KV——**访存节省随"在途总 token 数"增长，而 DCP 的通信开销只随序列数增长**（Q/输出/LSE 的通信量与上下文长度无关），所以平均上下文越长、序列数越少，DCP 越划算；反过来短上下文、序列多则纯亏。这解释了一个反直觉实测：**TP8 的 KV 还没满时 DCP 的 TPOT 也可能更低**（长文档 c=32：71 对 79 ms；超长 c=16：71 对 89 ms——见 `decode-context-parallelism.md`；机制未做 profile 验证）。
 
@@ -411,7 +405,7 @@ vllm serve deepseek-ai/DeepSeek-V3 \
 
 **一个请求的走读**（`-tp 8 -dcp 8`、DeepSeek-R1、67K prompt、生成 400 token）——
 
-**Prefill**：67K 切 9 个 chunk 逐个推进；每 chunk 每层 attention 走"Q 全员算（all-gather 拼完整，或 `VLLM_DCP_Q_REPLICATE` 免这步）→ KV 谁存谁算 → 列切 8 路 partial + LSE → 归并（公式同 3.5）"。9 个 chunk 跑完后每卡只存 ~8.4K token 的 KV 份——**没有任何一张卡持有过完整 KV**，省下的 7/8 直接变成 ~7 个额外请求的并发空间；采样出第一个 token，TTFT 交付。（本段的 prefill 工作方式按 vllm-ascend 设计文档；vLLM core 的官方口径只把 DCP 覆盖到 decode，prefill 的 CP 归 PCP。）
+**Prefill**：67K 切 9 个 chunk 逐个推进；每 chunk 每层 attention 走"Q 全员算（all-gather 拼完整，或 `VLLM_DCP_Q_REPLICATE` 免这步）→ KV 谁存谁算 → 列切 8 路 partial + LSE → 归并（公式同 3.5）"。9 个 chunk 跑完后每卡只存 ~8.4K token 的 KV 份——**没有任何一张卡持有过完整 KV**，省下的 7/8 直接变成 ~7 个额外请求的并发空间；采样出第一个 token，TTFT 交付。（口径注见机制 2：core 已有 DCP prefill 路径；vllm-ascend 文档描述的细节略有差异。）
 
 **Decode**：此后每生成 1 个 token 走一轮，**8 卡全程配合**（80 层循环，每层都是 TP8 协作 + attention 层的 DCP 分工）——
 
@@ -429,7 +423,11 @@ vllm serve deepseek-ai/DeepSeek-V3 \
 
 多请求并发时 continuous batching 照常（DCP 不改调度），通信随 batch 行数线性涨、KV 容量是纯 TP 的 8 倍——这就是上表实测数字的微观机制。
 
-**性质总结**：
+**性质总结**——先给一个三问判别式，浓缩 DCP 到底动了什么：
+
+> - 问"**改了什么**"：一个东西——KV 的存放方式（轮到谁谁算谁存，写入即分片）。
+> - 问"**什么跟着变了**"：attention kernel（head 切 × 全 KV → head 切 × 本地列切 + LSE 归并）、每层 2~3 次小集合通信——都是分片的**推论**，不是独立改动。
+> - 问"**什么没变**"：其他一切——TP 的骨架（卡数、权重切法、head 切法）、非 attention 层、调度器、MoE。一句话：**DCP ≈ TP8 + KV 分片，"只不过"的代价全部记在 attention 层内部。**
 
 | 性质 | 如何实现 |
 |---|---|
@@ -472,7 +470,7 @@ vllm serve deepseek-ai/DeepSeek-V3 \
 | 场景 | 推荐 | 原因 |
 |---|---|---|
 | 并发低，或 TP 基线的 KV/调度预算未顶满 | **先 TP，都不用** | 实测：TP8 未饱和前在全部场景最快，DPA、DCP 都是纯开销（见 `decode-context-parallelism.md`） |
-| 高 QPS、长度均匀的中短 chat | **DPA 或 DCP 皆可**（并发很高时 DPA 占优） | 两者都消复制；DPA 无每层归并，但**只有并发高到把 TP 基线逼到容量/调度上限后才反超**（实测短对话 c=1024 DPA +49%，而 c=16 时 -19%）；DPA 的调度保守性在均匀流量下无感 |
+| 高 QPS、长度均匀的中短 chat | **TP8 起步，并发逼到上限后换 DPA**（DCP 在此全程吃亏） | 实测：短对话 c=16 TP8 最快；c=256 起 DPA 反超（+13%）、c=1024 +49%；**DCP 全程 -25%~-27%**（归并税在短上下文无带宽红利可抵） |
 | 长度混杂（中短 + 长尾） | **DCP** | DPA 的组间热点是结构性风险；DCP 结构性均衡 |
 | 长上下文 / agentic | **DCP** | 单请求横跨全组 + decode 带宽分摊 + 免运维 |
 | dense 模型 | **只有 DCP** | DPA 依赖 MoE 通信兜重排，dense 上不成立 |
@@ -480,22 +478,20 @@ vllm serve deepseek-ai/DeepSeek-V3 \
 
 注意三个 DPA 的隐性坑：**长度均匀是前提**——高 QPS 里混进几个 100K 长尾就会挤爆所在组（"中短"的"中"一超标即露软肋）；每 DP 组独立调度、chunked prefill 预算被除以组数，**TTFT p99 通常差一点**；且 **MoE all-to-all 的 rank 同步把长 prefill 的干扰传导给所有在 decode 的请求**——实测混入长 prefill 的场景 ITL p99 达秒级（最高 7.7 s，TP8 的 ~6-7 倍），对 token 间隔敏感的交互式流量是硬伤。而 DCP 的收益不看单请求长短——博客基准中 47% 的请求不到 64K，DCP 仍全档位领先。**不是"中短用 DPA、特别长用 DCP"，而是"分布一旦变宽、有长尾、或模型非 MoE，分界就滑向 DCP；并发没把 TP 逼到墙角前，谁都不用"——agentic 时代的流量恰恰是这几种特征俱全**。
 
-**短上下文的细分对比**（决策表第一行的展开）：短上下文是 DPA 的甜点区，DCP 整体略处下风，但仍有几个**不受上下文长度影响**的结构性优势：
+**短上下文的细分对比**（决策表第二行的展开）：短上下文是 DPA 的甜点区，DCP 整体略处下风，但仍有几个**不受上下文长度影响**的结构性优势（混长短与 dense 两项与决策表重复，不赘）：
 
 | 维度 | 短上下文下谁占优 | 原因 |
 |---|---|---|
 | 单步 TPOT | **DPA 略优** | DPA 组内零跨卡归并；DCP 每层多一次 LSE 归并。短上下文 KV 小，DCP 的"带宽分摊"红利不存在，这次通信纯粹是开销 |
 | 并发容量 | 打平 | 都消复制；短上下文 KV 绝对量小，容量压力本身不大 |
 | prefix caching / MTP | **DCP** | DCP 对调度器透明、这些加速器照常开；DPA 的独立调度器让 prefix 命中变难（需按组粘滞路由）、调度更保守 |
-| 混长短（短为主 + 长尾） | **DCP** | DPA 的组间热点在短请求流量里同样会因长尾出现；DCP 结构性均衡 |
-| dense 模型 | **只有 DCP** | 与上下文长度无关，DPA 依赖 MoE 通信兜重排 |
 | 运维复杂度 | **DCP** | DPA 要处理组间路由与均衡 |
 
 一句话：**短上下文 + 长度均匀 + MoE + 不用 prefix caching + 并发很高 → DPA 每层省一次归并、TPOT 略好；并发不高时 TP8 才是最快的（两个都不是）；带 prefix caching 的多轮会话、或有长尾、或模型非 MoE，DCP 的优势就回来了**。短上下文场景 DPA 与 DCP 的差距随并发拉大（实测短对话 c=16 时 DPA 比 DCP 快约 15%，c=1024 时接近 2 倍——但两者都对照 TP8 才有意义），不像长上下文那样一边倒——这是可测的：单集群换配置分别 bench 短输入（如 2K/256）的 TP 基线与 DCP 即可量化（见 `decode-context-parallelism.md` 实验）。
 
 > **实测校准（2026-12-13/14，B300×8 / DeepSeek-V3 FP8 / vLLM 0.35.0，详见 `decode-context-parallelism.md`，口径见文末附录）**——上表与上文结论以这三组实测数字为界：
 > ① **归并税**：每步固定 +2~4 ms（80 层 × 每层 3 次通信），decode 步越便宜占比越大——单请求 1K 输入 TPOT 7.1→11.0 ms（+55%），短对话吞吐 **-25%~-27%**；并发未把 TP8 顶满前，TP8 在全部场景最快（决策表第一行）。
-> ② **DPA 的 prefill 硬伤**：attention 单卡（TP1）对长上下文 prefill 是 3~4.9× 级（100K 单请求 TTFT 22.1 s 对 4.5 s）——"单请求极长 → DCP"行的另一侧证据；其高并发反超幅度 +49%~+181%（含每 rank 独立调度预算 8× 的未控因素）。
+> ② **DPA 的 prefill 硬伤**：attention 单卡（TP1）对长上下文 prefill 是 3~4.9× 级（100K 单请求 TTFT 22.1 s 对 4.5 s）——"单请求极长 → DCP"行的另一侧证据；其高并发反超幅度 +49%~+181%（含每 rank 独立调度预算 8× 的未控因素）。一处反常细节：饱和区长文档点上 DPA 的 TTFT **p50** 反而全场最低（c=384：48 s 对 DCP 144 s——8 个 rank 分摊 prefill 所致，推断），但 **p99 与 DCP 相当**——最慢的请求一样慢。
 > ③ **容量收益的兑现**：TP8 的 KV 满点上 DCP 吞吐 +20%~34%、TTFT p50 降 6~18 倍；但 8× 容量不直接转化为吞吐——长文档 c=384 时 KV 才用 46%、吞吐已封顶（瓶颈转到 prefill 算力/每步处理能力）。
 
 **演进趋势：从 DPA+EP 到按负载分流、DCP+EP 上升。**DPA+EP 是 DeepSeek-V3 时代（2024-25）MLA+MoE 服务的主流答案；2026 年的重心明显迁移——分流而非替代：
@@ -521,16 +517,16 @@ DCP 上升的三个硬证据（2026 年中）：① 官方 Recipes 全线收录 
 
 **为什么不互相替代**：DCP 解决"一个实例里装多少"（容量），PDD 解决"不同性质的活怎么不打架"（SLO 隔离与弹性）——67K prompt 的 prefill chunk 在 GPU 上要跑几百 ms，而 decode 要每 ~10ms 踩一步，混跑时 TPOT 全体抖动，这个问题 DCP 动不了；agentic 的 1M 输入把干扰放得更大，**DCP 的普及反而让 PDD 更重要**。两个佐证：博客的基准负载就叫 "Mooncake trace"（Mooncake 本身是 Kimi 的 P/D 分离式 KVCache 系统）；DCP 路线图明写 "hardened P/D disaggregation support"。
 
-**兼容性矩阵**：
+**兼容性矩阵**（2026-12 核对；vLLM 迭代快、官方文档滞后于代码——**以 PR/发布说明为准**，本表按此口径维护）：
 
 | 组合 | 状态 | 原因 |
 |---|---|---|
 | TP × DCP | ✅ 基础组合 | DCP 定义在 TP 组内（`tp ≥ dcp`） |
 | DCP × EP | ✅ 事实标准 | 各管 attention/MoE 层，交接状态与纯 TP 一致 |
-| DCP × MTP / prefix caching / CUDA graph | ✅ 已验证 | GLM-5.2 基准（DCP4 + MTP 跑通 1M）；虚拟 block 表对调度器透明 |
-| **DCP × PDD** | ✅ 规划支持中 | 路线图 "hardened P/D"；KV 逐 shard 迁移 |
-| **PCP × PDD** | ❌ 暂不支持 | PCP 限制清单里有 "KV transfer"——PCP 成熟前 prefill 池先裸 TP+EP |
-| PCP × DCP | ❌ 互斥 | PCP 限制要求 `DCP=1`——两套独立机制不能同时启用（见 4.1）；"正交"仅指概念上切的是不同维度（行切计算 vs 列切存储） |
+| DCP × MTP / prefix caching / CUDA graph | ✅ 已验证 | GLM-5.2 基准（DCP4 + MTP 跑通 1M）；prefix caching（#50493/#53324）、spec decode+DCP（#61464）；虚拟 block 表对调度器透明 |
+| **DCP × PDD** | ✅ 落地中 | NIXL P/D × DCP（#50611）；博客 "hardened P/D" 仍在推进；KV 逐 shard 迁移 |
+| **PCP × PDD** | ❌ 暂不支持 | KV transfer 是 PCP 仍未打通的少数限制之一（4.1 归因表，截至 2026 底）——PCP 成熟前 prefill 池先裸 TP+EP |
+| PCP × DCP | ✅ 可组合（v0.30+） | v0.30.0 起支持同开（sparse-MLA，#56157）；组合形态目前限 AG/RS 通信后端（packed A2A 限纯 DCP，#72386 扩展中）；GQA/MQA 例外——只支持 PCP 且须 `DCP=1` |
 | **DPA × DCP** | ❌ 无公开支持 | attention 层的**替代关系**（都消 KV 复制），二选一 |
 
 **一个完整的 agentic 服务形态**（当前实践）：
@@ -564,7 +560,7 @@ DCP 上升的三个硬证据（2026 年中）：① 官方 Recipes 全线收录 
 
 由此一个协议级要求：**轮转表不是 KV 数据自带的属性，而是 decode 侧的配置**（DCP 度 / block size / interleave 粒度）——prefill 侧（或 transfer 层）必须拿到 decode 集群的 DCP 配置才能正确产出/分发；两池配置不一致（如 decode 改 DCP 度）时旧布局 cache 要么重排、要么失效。这正是路线图 "hardened P/D disaggregation" 要把 DCP 布局纳入 KV transfer 协议的原因——也是"组合反而更顺"的最终落点：DCP 分片好的 KV 让大搬运天然 8 路并行，代价只是协议要多协商一张表。
 
-一句话收束第 4 章乃至全文：**PDD 解决 SLO 干扰、DCP 解决 decode 容量、EP 解决 MoE 稀疏性、PCP（未来）解决 prefill 算力——每层各对付一个痛点，没有一层能替代另一层，这正是它们能干净叠在一起的原因。**
+一句话收束第 4 章乃至全文：**PDD 解决 SLO 干扰、DCP 解决 decode 容量、EP 解决 MoE 稀疏性、PCP（成熟中）解决 prefill 算力——每层各对付一个痛点，没有一层能替代另一层，这正是它们能干净叠在一起的原因。**
 
 ## 5. 训练 vs 推理中的 CP
 
@@ -573,9 +569,9 @@ DCP 上升的三个硬证据（2026 年中）：① 官方 Recipes 全线收录 
 | | 训练（Megatron / TorchTitan 等） | 推理（vLLM 等） |
 |---|---|---|
 | 目标 | 长 sequence 的 activation 显存 + 计算切分 | TTFT（PCP）+ KV cache 显存（DCP） |
-| 主要算法 | ring attention / Ulysses，zigzag 分块 | prefill 用 full/partial KV 策略；decode 用 KV 分片 + LSE 归并 |
-| 推荐时机 | 序列 ≥ 8K | KV 复制明显（KV head 少 + TP 大）或超长输入 |
-| 成熟度 | 已大规模用于长上下文训练 | DCP 生产可用；PCP 仍在开发 |
+| 主要算法 | ring / Ulysses / pass-KV 三选一（PyTorch CP 默认 `ALL_GATHER`，即 pass-KV 式），zigzag 负载均衡分块 | prefill 用 full/partial KV 策略（= 路线三/一）；decode 用 KV 分片 + LSE 归并（= 路线四；DCP 的 prefill 也走同一套归并，见 4.2 机制 2） |
+| 推荐时机 | 序列 ≥ 8K | KV 复制明显（KV head 少 + TP 大）**且并发把 TP 基线逼到容量/调度上限**（未顶满前纯 TP 最快，见 4.3 决策表与实测）；或超长输入 |
+| 成熟度 | 已大规模用于长上下文训练 | DCP 生产主力；PCP 快速成熟（2026 底大部分限制已解除，见 4.1） |
 
 ## 附：配套实测的口径
 
