@@ -1,0 +1,77 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "MHA+TP 单rank (world=1)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mha_tp_8rank.py",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "env": {
+        "MASTER_ADDR": "127.0.0.1",
+        "MASTER_PORT": "29699",
+        "RANK": "0",
+        "WORLD_SIZE": "1"
+      }
+    },
+    {
+      "name": "MLA+TP 单rank (world=1)【latent 复制·病理】",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mla_tp_8rank.py",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "env": {
+        "MASTER_ADDR": "127.0.0.1",
+        "MASTER_PORT": "29696",
+        "RANK": "0",
+        "WORLD_SIZE": "1"
+      }
+    },
+    {
+      "name": "MLA+DCP+TP 单rank (world=1)【药方·收官】",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mla_dcp_tp_8rank.py",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "env": {
+        "MASTER_ADDR": "127.0.0.1",
+        "MASTER_PORT": "29695",
+        "RANK": "0",
+        "WORLD_SIZE": "1"
+      }
+    },
+    {
+      "name": "MLA+DCP 最小概念版（无需 dist）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mla_dcp_min.py",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "MoE 前向+反向（单进程，无需 dist）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/moe_fwd_bwd.py",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "完整一层 TP(attn)+EP(MoE) 单rank (world=1)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/layer_tp_ep_8rank.py",
+      "console": "integratedTerminal",
+      "justMyCode": false,
+      "env": {
+        "MASTER_ADDR": "127.0.0.1",
+        "MASTER_PORT": "29693",
+        "RANK": "0",
+        "WORLD_SIZE": "1"
+      }
+    }
+  ]
+}
