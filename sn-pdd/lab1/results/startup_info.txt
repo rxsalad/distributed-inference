@@ -1,0 +1,3 @@
+# startup info (2026-12-20T00:15:00+00:00) MAXSEQS=1024 MBT=default
+(APIServer pid=131431) INFO 12-20 00:13:53 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=131899) INFO 12-20 00:14:54 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
