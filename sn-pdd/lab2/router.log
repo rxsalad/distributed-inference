@@ -1,0 +1,19 @@
+DEBUG: Server startup function called
+DEBUG: Initializing logging
+DEBUG: Logging initialized
+DEBUG: Initializing Prometheus metrics
+DEBUG: Prometheus metrics initialized
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::server[0m[2m:[0m [2msrc/server.rs[0m[2m:[0m[2m1048:[0m Starting router on 127.0.0.1:9000 | mode: Regular { worker_urls: ["http://127.0.0.1:8000"] } | policy: RoundRobin | kv_connector: Nixl | max_payload: 512MB
+DEBUG: Creating HTTP client
+DEBUG: HTTP client created
+DEBUG: Creating AppContext
+DEBUG: AppContext created
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::server[0m[2m:[0m [2msrc/server.rs[0m[2m:[0m[2m1152:[0m Single router mode (enable_igw=false)
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::routers::http::router[0m[2m:[0m [2msrc/routers/http/router.rs[0m[2m:[0m[2m1384:[0m Waiting for 1 unique hosts (representing 1 workers) to become healthy (timeout: 600s)
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::routers::http::router[0m[2m:[0m [2msrc/routers/http/router.rs[0m[2m:[0m[2m1473:[0m 1 out of 1 unique hosts are healthy (representing 1 workers)
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::policies::registry[0m[2m:[0m [2msrc/policies/registry.rs[0m[2m:[0m[2m127:[0m Assigning policy round_robin to new model unknown
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::server[0m[2m:[0m [2msrc/server.rs[0m[2m:[0m[2m1164:[0m Started health checker for workers with 60s interval
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::server[0m[2m:[0m [2msrc/server.rs[0m[2m:[0m[2m1179:[0m Started request queue with size: 100, timeout: 60s
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::server[0m[2m:[0m [2msrc/server.rs[0m[2m:[0m[2m1215:[0m Router ready | workers: ["http://127.0.0.1:8000"]
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::middleware[0m[2m:[0m [2msrc/middleware.rs[0m[2m:[0m[2m419:[0m Starting concurrency queue processor
+[2m2026-12-20 16:52:40[0m [32m INFO[0m [2mvllm_router_rs::server[0m[2m:[0m [2msrc/server.rs[0m[2m:[0m[2m1293:[0m Starting server on 127.0.0.1:9000

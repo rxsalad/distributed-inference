@@ -1,0 +1,119 @@
+# PDD 实验基座 Pod:1 个 Pod 占满 8×B300(NVLink 全互联),启动后 sleep infinity 常驻;
+# 实验在 Pod 内经脚本启停(lab1-up.sh / pdd-down.sh / pdd-status.sh),
+# 组合切换不重建 Pod。
+#
+# 常用操作(在能连集群的机器上):
+#   kubectl exec pdd-0 -- bash /scripts/pdd-down.sh     # 停全部 vLLM 并等 GPU 释放
+#   kubectl exec pdd-0 -- bash /scripts/pdd-status.sh   # 查看状态
+#   压测客户端也在 pdd-0 内,经本机回环 127.0.0.1:8000 访问(pdd-0 有 224 个 vCPU)。
+#   外部冒烟(NodePort):curl http://<节点公网IP>:30800/health
+# 基座不挂 IMEX 设备、不用 privileged;vLLM 启动会打一行 "Extensible KV cache off" 的 INFO,无害。
+#
+# 部署/删除:
+#   kubectl create configmap rs-pdd-scripts \
+#     --from-file=sn-pdd/lab1/pdd-down.sh \
+#     --from-file=sn-pdd/lab1/pdd-status.sh
+#   kubectl apply -f sn-pdd/lab1/pdd-base.yaml
+#   kubectl delete -f sn-pdd/lab1/pdd-base.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pdd-router
+  labels:
+    app: pdd
+spec:
+  type: NodePort
+  selector:
+    app: pdd
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      nodePort: 30800
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: pdd
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pdd
+  template:
+    metadata:
+      labels:
+        app: pdd
+    spec:
+      restartPolicy: Always
+
+      nodeSelector:
+        doks.digitalocean.com/gpu-brand: nvidia
+
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+
+      volumes:
+        - name: temp-hf-cache
+          hostPath:
+            path: /root/.cache/huggingface
+            type: DirectoryOrCreate
+
+        # 同容器全部实例进程共享的 /dev/shm(UCX sm 传输 + 实例自身需要)
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Gi
+
+        - name: scripts
+          configMap:
+            name: rs-pdd-scripts
+            defaultMode: 0755
+
+      containers:
+        - name: pdd
+
+          image: vllm/vllm-openai:v0.35.0
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - containerPort: 8000
+              name: http
+
+          command: ["/bin/bash", "-lc"]
+          args:
+            - |
+              set -ex
+              # Router = vllm-router(Rust,PD 模式 + NIXL),基座启动时装一次;组合脚本后续复用。
+              # 装到独立目录 /opt/router-pkg(经 PYTHONPATH 使用),不改动镜像自带的 vllm 依赖;版本固定以保证可复现。
+              pip install --no-cache-dir --target /opt/router-pkg vllm-router==0.1.18.1
+              exec sleep infinity
+
+          securityContext:
+            capabilities:
+              add:
+                - IPC_LOCK
+
+          volumeMounts:
+            - name: temp-hf-cache
+              mountPath: /root/.cache/huggingface
+
+            - name: dshm
+              mountPath: /dev/shm
+
+            # lab1-up.sh / pdd-down.sh / pdd-status.sh
+            - name: scripts
+              mountPath: /scripts
+
+          resources:
+            limits:
+              nvidia.com/gpu: "8"
+              cpu: "200"
+              memory: 1800Gi
+            requests:
+              nvidia.com/gpu: "8"
+              cpu: "200"
+              memory: 1800Gi

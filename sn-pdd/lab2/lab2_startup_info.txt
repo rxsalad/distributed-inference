@@ -1,0 +1,4 @@
+# startup info (2026-12-20T16:52:35+00:00) MAXSEQS=1024 MBT=default
+(APIServer pid=1738) INFO 12-20 16:50:30 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=2459) WARNING 12-20 16:52:33 [extensible_kv_cache.py:679] gpu_memory_utilization=0.92 caps this instance at 246.27 GiB, keeping 18.43 GiB of free device memory out of the KV cache. The extensible KV cache is sized from the memory measured after warmup and CUDA graph capture, so vLLM's own use needs no headroom below 1.0. Leave gpu_memory_utilization unset unless it leaves room for 
+(EngineCore pid=2459) INFO 12-20 16:52:33 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
