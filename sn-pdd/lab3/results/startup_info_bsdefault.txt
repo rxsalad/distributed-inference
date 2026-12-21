@@ -1,0 +1,11 @@
+# startup info (2026-12-20T22:19:47+00:00) BS=default MAXSEQS=1024
+## p
+(APIServer pid=7439) INFO 12-20 22:17:45 [startup.py:96] non-default args: {'model_tag': 'Qwen/Qwen3-32B', 'host': '0.0.0.0', 'port': 8100, 'model': 'Qwen/Qwen3-32B', 'max_model_len': 40960, 'gpu_memory_utilization': 0.92, 'enable_prefix_caching': False, 'max_num_seqs': 1024, 'kv_transfer_config': K
+(APIServer pid=7439) INFO 12-20 22:17:46 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=8370) INFO 12-20 22:18:17 [connector.py:190] NixlConnector setting KV cache layout to LBHNC for better xfer performance.
+(EngineCore pid=8370) INFO 12-20 22:18:42 [kv_cache_utils.py:1218] GPU KV cache size: 729,920 tokens, Maximum concurrency for 40,960 tokens per request: 17.82x
+## d
+(APIServer pid=7441) INFO 12-20 22:17:45 [startup.py:96] non-default args: {'model_tag': 'Qwen/Qwen3-32B', 'host': '0.0.0.0', 'port': 8200, 'model': 'Qwen/Qwen3-32B', 'max_model_len': 40960, 'gpu_memory_utilization': 0.92, 'enable_prefix_caching': False, 'max_num_seqs': 1024, 'kv_transfer_config': K
+(APIServer pid=7441) INFO 12-20 22:17:46 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=8371) INFO 12-20 22:18:17 [connector.py:190] NixlConnector setting KV cache layout to LBHNC for better xfer performance.
+(EngineCore pid=8371) INFO 12-20 22:19:13 [kv_cache_utils.py:1218] GPU KV cache size: 729,920 tokens, Maximum concurrency for 40,960 tokens per request: 17.82x

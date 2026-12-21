@@ -1,0 +1,17 @@
+[23:00:21] sampler pid=21490
+[23:00:21] 预热小测试(不保存)
+[23:00:26] P1_8K_R-T: ISL=8192 OSL=128 c=1 num_prompts=104
+[23:04:32] P1_8K_R-T: ok, 245.2 s
+[23:04:35] P1_8K_R-I: ISL=8192 OSL=128 c=1 num_prompts=104
+[23:08:15] P1_8K_R-I: ok, 218.8 s
+[23:08:18] P1_16_R-I: ISL=16 OSL=128 c=1 num_prompts=104
+[23:11:00] P1_16_R-I: ok, 160.4 s
+[23:11:03] P1_1K_R-T: ISL=1024 OSL=128 c=1 num_prompts=104
+[23:13:56] P1_1K_R-T: ok, 171.9 s
+[23:13:59] P1_32K_R-T: ISL=32768 OSL=128 c=1 num_prompts=104
+[23:22:17] P1_32K_R-T: ok, 497.3 s
+[23:22:21] LAB3_RUN_DONE  结果在 /root/lab3/results(Pod 内数据是临时的,请立即拷回 nuc)
+[23:22:22] sampler pid=22181
+[23:22:22] P3_8K_c64_R-T: ISL=8192 OSL=128 c=64 num_prompts=418
+[23:25:38] P3_8K_c64_R-T: ok, 195.2 s
+[23:25:42] LAB3_RUN_DONE  结果在 /root/lab3/results(Pod 内数据是临时的,请立即拷回 nuc)
