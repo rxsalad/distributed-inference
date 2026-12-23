@@ -1,0 +1,45 @@
+[06:26:46] stopping, waiting GPU release ...
+[06:26:53] gpu_used_total=801484 MiB
+[06:26:58] gpu_used_total=0 MiB
+PDD_DOWN
+[06:26:59] starting MODE=agg model=Qwen/Qwen3-32B mnbt=default bs=default
+[06:28:40] a0 (agg, GPU0, :8000) ready
+[06:28:40] a1 (agg, GPU1, :8001) ready
+[06:28:40] a2 (agg, GPU2, :8002) ready
+[06:28:40] a3 (agg, GPU3, :8003) ready
+[06:28:40] a4 (agg, GPU4, :8004) ready
+# startup info (2026-12-21T06:28:40+00:00) MODE=agg MNBT=default BS=default
+## a0
+(APIServer pid=38680) INFO 12-21 06:27:12 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=40804) INFO 12-21 06:28:33 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
+## a1
+(APIServer pid=38682) INFO 12-21 06:27:12 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=41135) INFO 12-21 06:28:32 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
+## a2
+(APIServer pid=38684) INFO 12-21 06:27:12 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=40795) INFO 12-21 06:28:28 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
+## a3
+(APIServer pid=38686) INFO 12-21 06:27:11 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=40798) INFO 12-21 06:28:33 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
+## a4
+(APIServer pid=38688) INFO 12-21 06:27:11 [scheduler.py:394] Chunked prefill is enabled with max_num_batched_tokens=16384.
+(EngineCore pid=40462) INFO 12-21 06:28:21 [kv_cache_utils.py:1218] GPU KV cache size: 716,288 tokens, Maximum concurrency for 40,960 tokens per request: 17.49x
+LAB4_UP_READY
+[06:28:40] starting router MODE=agg port=9000 policy=round_robin cpus=168-223
+args: --worker-urls http://127.0.0.1:8000 http://127.0.0.1:8001 http://127.0.0.1:8002 http://127.0.0.1:8003 http://127.0.0.1:8004
+pid=44575  log=/root/lab4/router.log
+[06:28:42] router ready
+LAB4_ROUTER_READY
+[06:28:43] sampler pid=44637
+[06:28:43] 预热小测试(不保存)
+[06:28:57] skip agg5_q8_r0
+[06:28:57] agg5_q8_r1: qps=8 warm=30s stat=120s
+[06:31:40] agg5_q8_r1: ok, 161.6 s
+[06:31:43] agg5_q9_r0: qps=9 warm=30s stat=120s
+[06:34:27] agg5_q9_r0: ok, 162.5 s
+[06:34:30] agg5_q9_r1: qps=9 warm=30s stat=120s
+[06:37:14] agg5_q9_r1: ok, 162.8 s
+[06:37:17] skip agg5_q10_r0
+[06:37:17] agg5_q10_r1: qps=10 warm=30s stat=120s
+[06:40:01] agg5_q10_r1: ok, 162.4 s
+[06:40:05] LAB4_RUN_DONE  结果在 /root/lab4/results(Pod 内数据是临时的,请立即拷回 nuc)

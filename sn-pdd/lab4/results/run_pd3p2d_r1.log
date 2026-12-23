@@ -1,0 +1,15 @@
+[05:51:57] sampler pid=37754
+[05:51:57] 预热小测试(不保存)
+[05:52:11] pd3p2d_q4_r0: qps=4 warm=30s stat=120s
+[05:54:55] pd3p2d_q4_r0: ok, 162.4 s
+[05:54:58] pd3p2d_q6_r0: qps=6 warm=30s stat=120s
+[05:57:42] pd3p2d_q6_r0: ok, 162.8 s
+[05:57:45] pd3p2d_q8_r0: qps=8 warm=30s stat=120s
+[06:00:30] pd3p2d_q8_r0: ok, 163.9 s
+[06:00:33] pd3p2d_q10_r0: qps=10 warm=30s stat=120s
+[06:03:19] pd3p2d_q10_r0: ok, 164.4 s
+[06:03:22] pd3p2d_q12_r0: qps=12 warm=30s stat=120s
+[06:06:09] pd3p2d_q12_r0: ok, 165.7 s
+[06:06:12] pd3p2d_q14_r0: qps=14 warm=30s stat=120s
+[06:09:02] pd3p2d_q14_r0: ok, 168.4 s
+[06:09:05] LAB4_RUN_DONE  结果在 /root/lab4/results(Pod 内数据是临时的,请立即拷回 nuc)

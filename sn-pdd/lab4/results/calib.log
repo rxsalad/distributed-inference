@@ -1,0 +1,7 @@
+prefill ISL=4096: c=1 TTFT 均值 285.3 ms; c=8 吞吐 4.66 请求/秒
+decode c=  1: TPOT 均值 11.4 ms,中位 11.4 ms; 88 token/s ≈ 0.17 请求/秒(OSL 512);稳态段 23.4 s,2047 个样本
+decode c=  8: TPOT 均值 14.5 ms,中位 14.5 ms; 553 token/s ≈ 1.08 请求/秒(OSL 512);稳态段 29.6 s,16345 个样本
+decode c= 32: TPOT 均值 19.4 ms,中位 19.4 ms; 1650 token/s ≈ 3.22 请求/秒(OSL 512);稳态段 39.5 s,65217 个样本
+decode c= 64: TPOT 均值 25.9 ms,中位 25.9 ms; 2467 token/s ≈ 4.82 请求/秒(OSL 512);稳态段 52.7 s,129857 个样本
+decode c=128: TPOT 均值 37.4 ms,中位 37.6 ms; 3425 token/s ≈ 6.69 请求/秒(OSL 512);稳态段 75.4 s,254106 个样本
+写入 /root/lab4/results/calib.json

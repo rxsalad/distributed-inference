@@ -1,0 +1,119 @@
+# HELP vllm_router_pd_prefill_requests_total Total prefill requests per worker
+# TYPE vllm_router_pd_prefill_requests_total counter
+vllm_router_pd_prefill_requests_total{worker="http://127.0.0.1:8102"} 935
+vllm_router_pd_prefill_requests_total{worker="http://127.0.0.1:8101"} 936
+vllm_router_pd_prefill_requests_total{worker="http://127.0.0.1:8100"} 936
+
+# HELP vllm_router_pd_requests_total Total PD requests by route
+# TYPE vllm_router_pd_requests_total counter
+vllm_router_pd_requests_total{route="/v1/completions"} 2807
+
+# HELP vllm_router_processed_requests_total Total requests processed by each worker
+# TYPE vllm_router_processed_requests_total counter
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8102"} 935
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8204"} 1403
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8101"} 936
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8203"} 1404
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8100"} 936
+
+# HELP vllm_router_policy_decisions_total Total routing policy decisions by policy and worker
+# TYPE vllm_router_policy_decisions_total counter
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8204"} 1403
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8102"} 935
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8101"} 936
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8203"} 1404
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8100"} 936
+
+# HELP vllm_router_pd_decode_requests_total Total decode requests per worker
+# TYPE vllm_router_pd_decode_requests_total counter
+vllm_router_pd_decode_requests_total{worker="http://127.0.0.1:8203"} 1404
+vllm_router_pd_decode_requests_total{worker="http://127.0.0.1:8204"} 1403
+
+# TYPE vllm_router_pd_pending_decode_requests gauge
+vllm_router_pd_pending_decode_requests{worker="http://127.0.0.1:8203",rank="aggregate"} 0
+vllm_router_pd_pending_decode_requests{worker="http://127.0.0.1:8204",rank="aggregate"} 0
+
+# TYPE vllm_router_pd_unknown_prefill_requests gauge
+vllm_router_pd_unknown_prefill_requests{worker="http://127.0.0.1:8100",rank="aggregate"} 0
+vllm_router_pd_unknown_prefill_requests{worker="http://127.0.0.1:8102",rank="aggregate"} 0
+vllm_router_pd_unknown_prefill_requests{worker="http://127.0.0.1:8101",rank="aggregate"} 0
+
+# HELP vllm_router_worker_load Current load on each worker
+# TYPE vllm_router_worker_load gauge
+vllm_router_worker_load{worker="http://127.0.0.1:8204"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8102"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8101"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8203"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8100"} 0
+
+# TYPE vllm_router_pd_unknown_decode_requests gauge
+vllm_router_pd_unknown_decode_requests{worker="http://127.0.0.1:8204",rank="aggregate"} 0
+vllm_router_pd_unknown_decode_requests{worker="http://127.0.0.1:8203",rank="aggregate"} 0
+
+# TYPE vllm_router_pd_active_decode_requests gauge
+vllm_router_pd_active_decode_requests{worker="http://127.0.0.1:8203",rank="aggregate"} 0
+vllm_router_pd_active_decode_requests{worker="http://127.0.0.1:8204",rank="aggregate"} 0
+
+# TYPE vllm_router_pd_prefill_occupancy gauge
+vllm_router_pd_prefill_occupancy{worker="http://127.0.0.1:8100",rank="aggregate"} 0
+vllm_router_pd_prefill_occupancy{worker="http://127.0.0.1:8101",rank="aggregate"} 0
+vllm_router_pd_prefill_occupancy{worker="http://127.0.0.1:8102",rank="aggregate"} 0
+
+# TYPE vllm_router_pd_pending_decode_tokens gauge
+vllm_router_pd_pending_decode_tokens{worker="http://127.0.0.1:8204",rank="aggregate"} 0
+vllm_router_pd_pending_decode_tokens{worker="http://127.0.0.1:8203",rank="aggregate"} 0
+
+# TYPE vllm_router_pd_active_prefill_tokens gauge
+vllm_router_pd_active_prefill_tokens{worker="http://127.0.0.1:8100",rank="aggregate"} 0
+vllm_router_pd_active_prefill_tokens{worker="http://127.0.0.1:8101",rank="aggregate"} 0
+vllm_router_pd_active_prefill_tokens{worker="http://127.0.0.1:8102",rank="aggregate"} 0
+
+# HELP vllm_router_worker_health Worker health status (1=healthy, 0=unhealthy)
+# TYPE vllm_router_worker_health gauge
+vllm_router_worker_health{worker="http://127.0.0.1:8101"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8203"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8204"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8100"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8102"} 1
+
+# TYPE vllm_router_pd_active_decode_tokens gauge
+vllm_router_pd_active_decode_tokens{worker="http://127.0.0.1:8204",rank="aggregate"} 0
+vllm_router_pd_active_decode_tokens{worker="http://127.0.0.1:8203",rank="aggregate"} 0
+
+# HELP vllm_router_pd_request_duration_seconds PD request duration by route
+# TYPE vllm_router_pd_request_duration_seconds histogram
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.001"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.005"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.01"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.025"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.05"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.1"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.25"} 0
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="0.5"} 2671
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="1"} 2803
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="2.5"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="5"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="10"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="15"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="30"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="45"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="60"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="90"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="120"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="180"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="240"} 2807
+vllm_router_pd_request_duration_seconds_bucket{route="/v1/completions",le="+Inf"} 2807
+vllm_router_pd_request_duration_seconds_sum{route="/v1/completions"} 1071.438687367
+vllm_router_pd_request_duration_seconds_count{route="/v1/completions"} 2807
+
+# TYPE vllm_router_pd_decode_pending_seconds summary
+vllm_router_pd_decode_pending_seconds{quantile="0"} 0.254841024
+vllm_router_pd_decode_pending_seconds{quantile="0.5"} 0.2951416084817203
+vllm_router_pd_decode_pending_seconds{quantile="0.9"} 0.4027255332350104
+vllm_router_pd_decode_pending_seconds{quantile="0.95"} 0.4603813977060607
+vllm_router_pd_decode_pending_seconds{quantile="0.99"} 0.49317065563852347
+vllm_router_pd_decode_pending_seconds{quantile="0.999"} 0.49317065563852347
+vllm_router_pd_decode_pending_seconds{quantile="1"} 0.505128876
+vllm_router_pd_decode_pending_seconds_sum 868.493798984997
+vllm_router_pd_decode_pending_seconds_count 2807
+

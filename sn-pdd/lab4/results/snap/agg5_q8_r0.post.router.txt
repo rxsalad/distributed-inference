@@ -1,0 +1,82 @@
+# HELP vllm_router_requests_total Total number of requests by route and method
+# TYPE vllm_router_requests_total counter
+vllm_router_requests_total{route="/v1/completions"} 2803
+
+# HELP vllm_router_policy_decisions_total Total routing policy decisions by policy and worker
+# TYPE vllm_router_policy_decisions_total counter
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8002"} 561
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8003"} 561
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8001"} 560
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8004"} 560
+vllm_router_policy_decisions_total{policy="round_robin",worker="http://127.0.0.1:8000"} 561
+
+# HELP vllm_router_cb_outcomes_total Total number of circuit breaker outcomes by worker and outcome type (success/failure)
+# TYPE vllm_router_cb_outcomes_total counter
+vllm_router_cb_outcomes_total{worker="http://127.0.0.1:8001",outcome="success"} 560
+vllm_router_cb_outcomes_total{worker="http://127.0.0.1:8000",outcome="success"} 561
+vllm_router_cb_outcomes_total{worker="http://127.0.0.1:8003",outcome="success"} 561
+vllm_router_cb_outcomes_total{worker="http://127.0.0.1:8002",outcome="success"} 561
+vllm_router_cb_outcomes_total{worker="http://127.0.0.1:8004",outcome="success"} 560
+
+# HELP vllm_router_processed_requests_total Total requests processed by each worker
+# TYPE vllm_router_processed_requests_total counter
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8000"} 561
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8004"} 560
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8002"} 561
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8001"} 560
+vllm_router_processed_requests_total{worker="http://127.0.0.1:8003"} 561
+
+# HELP vllm_router_cb_state Circuit breaker state per worker (0=closed, 1=open, 2=half_open)
+# TYPE vllm_router_cb_state gauge
+vllm_router_cb_state{worker="http://127.0.0.1:8000"} 0
+vllm_router_cb_state{worker="http://127.0.0.1:8002"} 0
+vllm_router_cb_state{worker="http://127.0.0.1:8001"} 0
+vllm_router_cb_state{worker="http://127.0.0.1:8003"} 0
+vllm_router_cb_state{worker="http://127.0.0.1:8004"} 0
+
+# HELP vllm_router_worker_health Worker health status (1=healthy, 0=unhealthy)
+# TYPE vllm_router_worker_health gauge
+vllm_router_worker_health{worker="http://127.0.0.1:8002"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8003"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8004"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8001"} 1
+vllm_router_worker_health{worker="http://127.0.0.1:8000"} 1
+
+# HELP vllm_router_active_workers Number of currently active workers
+# TYPE vllm_router_active_workers gauge
+vllm_router_active_workers 5
+
+# HELP vllm_router_worker_load Current load on each worker
+# TYPE vllm_router_worker_load gauge
+vllm_router_worker_load{worker="http://127.0.0.1:8002"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8000"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8003"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8004"} 0
+vllm_router_worker_load{worker="http://127.0.0.1:8001"} 0
+
+# HELP vllm_router_generate_duration_seconds Generate request duration
+# TYPE vllm_router_generate_duration_seconds histogram
+vllm_router_generate_duration_seconds_bucket{le="0.001"} 0
+vllm_router_generate_duration_seconds_bucket{le="0.005"} 0
+vllm_router_generate_duration_seconds_bucket{le="0.01"} 0
+vllm_router_generate_duration_seconds_bucket{le="0.025"} 46
+vllm_router_generate_duration_seconds_bucket{le="0.05"} 184
+vllm_router_generate_duration_seconds_bucket{le="0.1"} 2773
+vllm_router_generate_duration_seconds_bucket{le="0.25"} 2803
+vllm_router_generate_duration_seconds_bucket{le="0.5"} 2803
+vllm_router_generate_duration_seconds_bucket{le="1"} 2803
+vllm_router_generate_duration_seconds_bucket{le="2.5"} 2803
+vllm_router_generate_duration_seconds_bucket{le="5"} 2803
+vllm_router_generate_duration_seconds_bucket{le="10"} 2803
+vllm_router_generate_duration_seconds_bucket{le="15"} 2803
+vllm_router_generate_duration_seconds_bucket{le="30"} 2803
+vllm_router_generate_duration_seconds_bucket{le="45"} 2803
+vllm_router_generate_duration_seconds_bucket{le="60"} 2803
+vllm_router_generate_duration_seconds_bucket{le="90"} 2803
+vllm_router_generate_duration_seconds_bucket{le="120"} 2803
+vllm_router_generate_duration_seconds_bucket{le="180"} 2803
+vllm_router_generate_duration_seconds_bucket{le="240"} 2803
+vllm_router_generate_duration_seconds_bucket{le="+Inf"} 2803
+vllm_router_generate_duration_seconds_sum 195.72102471100004
+vllm_router_generate_duration_seconds_count 2803
+

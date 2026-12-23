@@ -1,0 +1,6 @@
+提示 1: 分歧在第 75 个字符,约第 15 个 token;本次 PD 输出与上次 PD 输出相同=True
+  PD top-5: ',' -1.007 (0.365); ' (' -1.007 (0.365); ' and' -1.382 (0.251); ' including' -4.382 (0.012); '—' -6.132 (0.002)
+  聚合: 'guages (Chinese,' | PD: 'guages, symbols,'   第一名与第二名 logprob 差 = 0.000
+提示 2: 分歧在第 178 个字符,约第 40 个 token;本次 PD 输出与上次 PD 输出相同=True
+  PD top-5: ' The' -0.763 (0.466); ' My' -0.763 (0.466); ' They' -3.013 (0.049); ' I' -5.263 (0.005); ' First' -5.638 (0.004)
+  聚合: 'pets. My task is' | PD: 'pets. The task i'   第一名与第二名 logprob 差 = 0.000

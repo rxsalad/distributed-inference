@@ -1,0 +1,1 @@
+{"name": "agg5_smoke", "config": "agg5", "qps": 2.0, "rep": 0, "warm_s": 5.0, "stat_s": 20.0, "isl": 4096, "osl": 32, "t_start_perf": 452604.945787064, "t_end_perf": 452633.911561192, "t_start_epoch": 1797830960.0275123, "t_end_epoch": 1797830988.9932868, "status": "ok", "rc": 0, "wall_s": 29.0}
